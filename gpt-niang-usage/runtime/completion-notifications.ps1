@@ -1,4 +1,4 @@
-if(!('CompletionWindowLayer' -as [type])){
+﻿if(!('CompletionWindowLayer' -as [type])){
   Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
 public static class CompletionWindowLayer {
@@ -41,6 +41,7 @@ function Stop-TemporaryCompletion {
       if($after-eq $script:widgetHandle -or ![CompletionWindowLayer]::IsWindow($after) -or ([CompletionWindowLayer]::GetWindowLongPtr($after,-20).ToInt64()-band 8)-ne ($state.style.ToInt64()-band 8)){$after=[IntPtr]::Zero}
       [CompletionWindowLayer]::SetWindowPos($script:widgetHandle,$after,0,0,0,0,0x213)|Out-Null
       [CompletionWindowLayer]::SetWindowLongPtr($script:widgetHandle,-8,$owner)|Out-Null
+      if(Get-Command Exit-PinnedAlertPosition -ErrorAction SilentlyContinue){Exit-PinnedAlertPosition}
     }
   }catch{}
   $script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero
@@ -48,22 +49,24 @@ function Stop-TemporaryCompletion {
 function Start-TemporaryCompletion {
   if($script:completionTemporary){return $true}
   $foreground=[CompletionWindowLayer]::GetForegroundWindow()
-  $script:completionTemporary=@{owner=[CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-8);style=[CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-20);topmost=$script:window.Topmost;visible=$script:window.IsVisible;previous=[CompletionWindowLayer]::GetWindow($script:widgetHandle,3);foreground=$foreground;fullscreen=(Test-CompletionFullscreen $foreground);expiresAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+7000;timer=$null}
+  $script:completionTemporary=@{owner=[CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-8);style=[CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-20);topmost=$script:window.Topmost;visible=$script:window.IsVisible;previous=[CompletionWindowLayer]::GetWindow($script:widgetHandle,3);foreground=$foreground;fullscreen=(Test-CompletionFullscreen $foreground);expiresAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()+15000;timer=$null}
   try{
     if($script:occlusionRecovery){$script:occlusionRecovery.Configure([IntPtr]::Zero,$false)}
     if($script:hostFollower){$script:hostFollower.Detach()}
     [CompletionWindowLayer]::SetWindowLongPtr($script:widgetHandle,-8,[IntPtr]::Zero)|Out-Null
     $script:window.Show()
-    $style=$script:completionTemporary.style.ToInt64()-bor 0x08000020
+    # Keep touchable/clickable at the pinned alert spot (do NOT set WS_EX_TRANSPARENT 0x20)
+    $style=$script:completionTemporary.style.ToInt64()-bor 0x08000000
     [CompletionWindowLayer]::SetWindowLongPtr($script:widgetHandle,-20,[IntPtr]$style)|Out-Null
     $script:window.Topmost=$true
+    if(Get-Command Enter-PinnedAlertPosition -ErrorAction SilentlyContinue){Enter-PinnedAlertPosition}
     if(![CompletionWindowLayer]::SetWindowPos($script:widgetHandle,[IntPtr](-1),0,0,0,0,0x13)){throw 'Temporary reminder layer failed'}
     $timer=[Windows.Threading.DispatcherTimer]::new();$timer.Interval=[TimeSpan]::FromMilliseconds(100)
     $timer.Add_Tick({
       if(!$script:completionTemporary){return}
       try{
         $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-        $active=Test-WidgetCompletionHostForeground
+        $active=(!$script:alertPinEnabled) -and (Test-WidgetCompletionHostForeground)
         $foreground=[CompletionWindowLayer]::GetForegroundWindow()
         $leftFullscreen=$script:completionTemporary.fullscreen -and ($foreground-ne $script:completionTemporary.foreground -or !(Test-CompletionFullscreen $foreground))
         if($active -or $leftFullscreen){Dismiss-CompletionNotification;if(!$script:collapsed){Hide-Quota -KeepCompletion}}
@@ -183,7 +186,7 @@ function Receive-CompletionMonitorLine([string]$Line) {
     $event=$Line|ConvertFrom-Json
     if($event.type-ne 'completion' -or $event.sessionId-isnot [string] -or $event.turnId-isnot [string] -or !$event.sessionId -or !$event.turnId){return}
     if($null-eq $event.endedAt -or [double]$event.endedAt-lt $script:completionAcknowledgedAt){return}
-    $script:completionReceived++;$script:completionPending=$true
+    $script:completionReceived++;$script:completionPending=$true;$script:lastCompletionSource='codex'
   }catch{}
 }
 function Read-CompletionMonitorOutput {
@@ -202,17 +205,25 @@ function Pause-CompletionNotification {
 function Tick-CompletionNotifications([bool]$Visible) {
   if(!$script:completionNotificationsEnabled){return}
   Read-CompletionMonitorOutput;Start-CompletionMonitor
+  if(Get-Command Get-AntigravityDynamicStatus -ErrorAction SilentlyContinue){$null=Get-AntigravityDynamicStatus}
   $busy=[bool]$script:drag -or $script:context.IsOpen -or $script:settingsSizePreview -or (Test-WidgetUpdateEditor)
   if($busy){Pause-CompletionNotification;return}
   if($script:completionTemporary){return}
   $foreground=Test-WidgetCompletionHostForeground
-  if($foreground){
-    if(!(Test-CompletionDisplayAllowed $Visible)){Pause-CompletionNotification;return}
-  }elseif(!$script:collapsed){
-    if($script:bubbleMode-eq 'completion'){Pause-CompletionNotification};return
+  if(!$script:alertPinEnabled){
+    if($foreground){
+      if(!(Test-CompletionDisplayAllowed $Visible)){Pause-CompletionNotification;return}
+    }elseif(!$script:collapsed){
+      if($script:bubbleMode-eq 'completion'){Pause-CompletionNotification};return
+    }
   }
   if(!$script:completionPending -or !$script:collapsed -or ($script:closeTimer -and $script:closeTimer.IsEnabled)){return}
-  if(!$foreground -and !(Start-TemporaryCompletion)){return}
+  if($script:lastCompletionSource -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
+    try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
+  }elseif($script:lastCompletionSource -eq 'codex' -and $script:characterId -ne 'gpt-dragon'){
+    try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
+  }
+  if(($script:alertPinEnabled -or !$foreground) -and !(Start-TemporaryCompletion)){return}
   Open-WidgetBubble 'completion';$script:completionDisplayCount++
 }
 function Get-CompletionNotificationStatus {

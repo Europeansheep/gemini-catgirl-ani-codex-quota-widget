@@ -1,4 +1,4 @@
-param([string]$PreviewDirectory,[string]$TestRoot=$PSScriptRoot)
+﻿param([string]$PreviewDirectory,[string]$TestRoot=$PSScriptRoot)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $appDir=Split-Path $TestRoot -Parent
@@ -115,7 +115,7 @@ try{
   Assert-Equal $shortTrack.ActualWidth $weekTrack.ActualWidth 'Both progress tracks have the same width'
   if($weekOrigin.Y+$weekTrack.ActualHeight-gt [Windows.Controls.Canvas]::GetTop($script:ui.Girl)){throw 'Week progress track overlaps the character'}
   Assert-QuotaLayout
-  if(!$script:bubbleTooltipText.Text.Contains('本机时间')){throw 'Exact local reset timezone missing from tooltip'}
+  if(!$script:bubbleTooltipText.Text.Contains('本機時間')){throw 'Exact local reset timezone missing from tooltip'}
   $shortLocal=[DateTimeOffset]::FromUnixTimeSeconds([long]$short.resetsAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')
   if(!$script:bubbleTooltipText.Text.Contains($shortLocal)){throw 'Tooltip does not use the machine timezone'}
   Save-Preview 'both-windows'
@@ -203,7 +203,7 @@ try{
   Assert-Equal $script:ui.WeekRow.Visibility Visible 'Week remains visible'
   Assert-Equal $script:ui.WeekRow.Margin.Top 1 'Single row spacing'
   Assert-QuotaLayout
-  if($script:bubbleTooltipText.Text.Contains('5 小时')){throw 'Hidden window leaked into tooltip'}
+  if($script:bubbleTooltipText.Text.Contains('5 小時')){throw 'Hidden window leaked into tooltip'}
   Save-Preview 'week-only'
 
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;windows=@($short)}
@@ -212,7 +212,7 @@ try{
   $unknownReset=@{minutes=300;used=25;remaining=75;resetsAt=$null}
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;windows=@($unknownReset)}
   Assert-Equal $script:ui.ShortLeft.Text '75%' 'Missing reset keeps percentage'
-  Assert-Equal $script:ui.ShortReset.Text '未提供重置时间' 'Missing reset label'
+  Assert-Equal $script:ui.ShortReset.Text '未提供重置時間' 'Missing reset label'
   Assert-Equal $script:ui.ShortReset.ToolTip $null 'Old reset tooltip is cleared'
   Assert-QuotaLayout
   Save-Preview 'missing-reset'
@@ -220,12 +220,12 @@ try{
   Set-Snapshot @{ok=$true;queryOk=$false;observedAt=$now;error='查询超时';windows=@($week)}
   Assert-Equal $script:ui.ShortRow.Visibility Visible 'Failure never infers unsupported window'
   Assert-Equal $script:ui.WeekLeft.Text '90%' 'Same-account stale snapshot stays visible'
-  Assert-Equal $script:ui.Header.Text '上次剩余额度' 'Cached data is labelled as previous'
+  Assert-Equal $script:ui.Header.Text '上次剩餘額度' 'Cached data is labelled as previous'
   Assert-QuotaLayout
 
   Set-Snapshot @{ok=$false;queryOk=$false;error='请重新登录';windows=@()}
   Assert-Equal $script:ui.ShortLeft.Text '—' 'Account change clears percentage'
-  Assert-Equal $script:ui.ShortReset.Text '额度读取异常' 'Failure is distinct from absent window'
+  Assert-Equal $script:ui.ShortReset.Text '額度讀取異常' 'Failure is distinct from absent window'
   Assert-Equal $script:ui.ShortRow.Visibility Visible 'Error short row visible'
   Assert-Equal $script:ui.Status.Text '请重新登录' 'Error status retained'
   Assert-QuotaLayout
@@ -247,7 +247,7 @@ try{
   foreach($single in @(
     @{minutes=43200;used=12;remaining=88;resetsAt=[Math]::Floor($now/1000)+2592000;label='30 天'},
     @{minutes=1440;used=80;remaining=20;resetsAt=$null;label='1 天'},
-    @{minutes=75;used=0;remaining=100;resetsAt=$null;label='75 分钟'}
+    @{minutes=75;used=0;remaining=100;resetsAt=$null;label='75 分鐘'}
   )){
     Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Go';windows=@($single)}
     Assert-Equal $script:ui.ShortLabel.Text $single.label 'Generic duration label'
@@ -257,44 +257,44 @@ try{
     $scene=$script:ui.SceneText;$quota=$script:ui.QuotaText
     $origin=$quota.TranslatePoint([Windows.Point]::new(0,0),$scene)
     if([Math]::Abs($origin.Y+$quota.ActualHeight/2-$scene.ActualHeight/2)-gt 0.5){throw 'Single-window quota content is not vertically centered'}
-    if(!$script:bubbleTooltipText.Text.Contains('当前套餐：Go')){throw 'Plan metadata missing from tooltip'}
+    if(!$script:bubbleTooltipText.Text.Contains('當前方案：Go')){throw 'Plan metadata missing from tooltip'}
     Save-Preview ('single-'+$single.minutes)
   }
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Pro';windows=@(@{minutes=60;used=95;remaining=5;resetsAt=$null},@{minutes=43200;used=20;remaining=80;resetsAt=$null})}
-  Assert-Equal $script:ui.ShortLabel.Text '1 小时' 'First generic row'
+  Assert-Equal $script:ui.ShortLabel.Text '1 小時' 'First generic row'
   Assert-Equal $script:ui.WeekLabel.Text '30 天' 'Second generic row'
   Assert-QuotaLayout
   Save-Preview 'pro-generic-two-windows'
   $individual=@{kind='individual';minutes=$null;used=52;remaining=48;resetsAt=$short.resetsAt;total=4000;amountUsed=2082.88;amountRemaining=1917.12}
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Business';windows=@($individual)}
-  Assert-Equal $script:ui.ShortLabel.Text '个人额度' 'Business personal cap label does not invent a period'
-  Assert-Equal $script:ui.Header.Text '剩余额度' 'Compact title reserves the refresh button'
+  Assert-Equal $script:ui.ShortLabel.Text '個人額度' 'Business personal cap label does not invent a period'
+  Assert-Equal $script:ui.Header.Text '剩餘額度' 'Compact title reserves the refresh button'
   if(!$script:ui.Header.ToolTip.Contains('Business')){throw 'Business plan missing from title tooltip'}
   Assert-Equal $script:ui.ShortLeft.Text '48%' 'Official personal remaining percentage'
   Assert-Equal $script:ui.ShortUsed.Text '已用 52%' 'Personal used percentage'
   Assert-Equal $script:ui.ShortBar.Width (184*0.48) 'Personal progress bar'
   Assert-Equal $script:ui.WeekRow.Visibility Collapsed 'Personal-only cap hides unsupported week row'
-  if(!$script:bubbleTooltipText.Text.Contains('2082.88') -or !$script:bubbleTooltipText.Text.Contains('非公司总余额')){throw 'Personal amount or scope missing from tooltip'}
+  if(!$script:bubbleTooltipText.Text.Contains('2082.88') -or !$script:bubbleTooltipText.Text.Contains('非公司總餘額')){throw 'Personal amount or scope missing from tooltip'}
   Assert-QuotaLayout;Save-Preview 'business-individual'
   Set-ResetTimeMode 'countdown' $now
   Assert-Equal $script:ui.ShortReset.Text (Reset-Label ($individual.resetsAt-[Math]::Floor($now/1000))) 'Personal reset countdown'
   Set-ResetTimeMode 'fixed' $now
   Assert-Equal $script:ui.ShortReset.Text (Format-ResetTime $individual.resetsAt ([Math]::Floor($now/1000))) 'Personal reset date'
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Business';windows=@($individual,$short,$week)}
-  Assert-Equal $script:ui.WeekLabel.Text '5 小时' 'Shortest timed window is consistently visible alongside cap'
-  if(!$script:bubbleTooltipText.Text.Contains('每周')){throw 'Third quota omitted from tooltip'}
+  Assert-Equal $script:ui.WeekLabel.Text '5 小時' 'Shortest timed window is consistently visible alongside cap'
+  if(!$script:bubbleTooltipText.Text.Contains('每週')){throw 'Third quota omitted from tooltip'}
   Assert-QuotaLayout;Save-Preview 'business-mixed'
   $individual.remaining=0;$individual.used=100;$individual.resetsAt=$null
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Business';windows=@($individual)}
   Assert-Equal $script:ui.ShortLeft.Text '0%' 'Exhausted personal cap remains visible'
-  Assert-Equal $script:ui.ShortReset.Text '未提供重置时间' 'Unknown personal reset is not fabricated'
+  Assert-Equal $script:ui.ShortReset.Text '未提供重置時間' 'Unknown personal reset is not fabricated'
   Assert-QuotaLayout
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='Plus';windows=@($short,$week)}
-  Assert-Equal $script:ui.ShortLabel.Text '5 小时' 'Switching back restores personal plan layout'
-  if($script:bubbleTooltipText.Text.Contains('非公司总余额')){throw 'Business details leaked after switching accounts'}
+  Assert-Equal $script:ui.ShortLabel.Text '5 小時' 'Switching back restores personal plan layout'
+  if($script:bubbleTooltipText.Text.Contains('非公司總餘額')){throw 'Business details leaked after switching accounts'}
   foreach($plan in @('Free','Go','Plus','Pro','Team','Business','Enterprise','Edu')){
     Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel=$plan;windows=@($short,$week)}
-    Assert-Equal $script:ui.Header.Text '剩余额度' 'Title remains compact across account switches'
+    Assert-Equal $script:ui.Header.Text '剩餘額度' 'Title remains compact across account switches'
     if(!$script:ui.Header.ToolTip.Contains($plan)){throw 'Current plan missing from title tooltip'}
     Assert-QuotaLayout
     $header=$script:ui.Header
@@ -304,16 +304,16 @@ try{
     Save-Preview ('header-'+$plan)
   }
   Set-Snapshot @{ok=$true;queryOk=$false;observedAt=$now;planLabel='Business';error='查询超时';windows=@($individual)}
-  Assert-Equal $script:ui.Header.Text '上次剩余额度' 'Cached heading retains stale indicator'
+  Assert-Equal $script:ui.Header.Text '上次剩餘額度' 'Cached heading retains stale indicator'
   Assert-QuotaLayout;Save-Preview 'header-business-stale'
   Set-Snapshot @{ok=$false;queryOk=$false;planLabel='Business';windows=@()}
-  Assert-Equal $script:ui.Header.Text '暂无法读取' 'Read error retains the compact title'
+  Assert-Equal $script:ui.Header.Text '暫無法讀取' 'Read error retains the compact title'
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel=('FuturePlan'*10);windows=@($short)}
   Assert-QuotaLayout
   Assert-Equal $script:ui.Header.TextTrimming CharacterEllipsis 'Long future plan names stay within bubble'
   if(!$script:ui.Header.ToolTip.Contains(('FuturePlan'*10))){throw 'Full long plan name missing from tooltip'}
   Set-Snapshot @{ok=$true;queryOk=$true;observedAt=$now;planLabel='未知套餐';windows=@($short)}
-  Assert-Equal $script:ui.Header.Text '剩余额度' 'Unknown plan does not clutter heading'
+  Assert-Equal $script:ui.Header.Text '剩餘額度' 'Unknown plan does not clutter heading'
   foreach($side in @('left','right')){
     $script:side=$side;Set-Facing
     Assert-Equal $script:ui.Refresh.RenderTransform.Value.M11 1 'Refresh must not be mirrored twice'

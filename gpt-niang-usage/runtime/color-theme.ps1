@@ -1,11 +1,11 @@
-# Native WPF flowing colours. One shared phase keeps every surface in sync.
+﻿# Native WPF flowing colours. One shared phase keeps every surface in sync.
 $script:colorMode='mixed'
 $script:colorChance=0.5
 $script:colorTextChance=3
 $script:colorPaused=$false
 $script:widgetColors=$null
 $script:widgetColorRandom=[Random]::new()
-$script:colorSpecialQuotes=@('Token来，Token来')
+$script:colorSpecialQuotes=@('Token來，Token來')
 $script:colorSceneScope='none';$script:colorSceneKey='';$script:colorSpecialLast=''
 
 function Get-WidgetBubbleQuote([string]$DataDir){
@@ -43,12 +43,12 @@ function Save-WidgetColorTriggers($Lines){
 function Open-ColorTriggerEditor {
   if($script:colorTriggerEditor -and $script:colorTriggerEditor.IsVisible){$script:colorTriggerEditor.Activate()|Out-Null;return}
   $editor=[Windows.Markup.XamlReader]::Parse(@'
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="GPT 娘 · 特殊台词" Width="540" Height="430" MinWidth="440" MinHeight="330" ShowInTaskbar="False" FontFamily="Microsoft YaHei UI" FontSize="14" Background="#FAF8FD" WindowStartupLocation="CenterScreen">
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="GPT 娘 · 特殊臺詞" Width="540" Height="430" MinWidth="440" MinHeight="330" ShowInTaskbar="False" FontFamily="Microsoft YaHei UI" FontSize="14" Background="#FAF8FD" WindowStartupLocation="CenterScreen">
  <Grid Margin="22"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TextBlock Text="一行一句。仅用于按台词匹配的变色模式；独立随机模式忽略此名单。台词请在我的语录中添加。" TextWrapping="Wrap" Foreground="#745A98" Margin="0,0,0,14"/>
+  <TextBlock Text="一行一句。僅用於按臺詞匹配的變色模式；獨立隨機模式忽略此名單。臺詞請在我的語錄中添加。" TextWrapping="Wrap" Foreground="#745A98" Margin="0,0,0,14"/>
   <TextBox x:Name="Lines" Grid.Row="1" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" FontSize="16" Padding="12" Background="White" BorderBrush="#DDD4EA"/>
-  <TextBlock x:Name="Feedback" Grid.Row="2" Text="可以留空。这里不会改变台词的抽取概率。" TextWrapping="Wrap" Foreground="#745A98" Margin="0,12,0,10"/>
-  <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="Save" Content="保存" Padding="20,6" Margin="0,0,10,0"/><Button x:Name="Done" Content="关闭" Padding="20,6"/></StackPanel>
+  <TextBlock x:Name="Feedback" Grid.Row="2" Text="可以留空。這裡不會改變臺詞的抽取概率。" TextWrapping="Wrap" Foreground="#745A98" Margin="0,12,0,10"/>
+  <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right"><Button x:Name="Save" Content="儲存" Padding="20,6" Margin="0,0,10,0"/><Button x:Name="Done" Content="關閉" Padding="20,6"/></StackPanel>
  </Grid>
 </Window>
 '@)
@@ -57,9 +57,9 @@ function Open-ColorTriggerEditor {
   $editor.FindName('Save').Add_Click({
     try{
       $rows=@($script:colorTriggerEditor.FindName('Lines').Text-split '\r?\n'|ForEach-Object{$_.Trim()}|Where-Object{$_})
-      if(@(ConvertTo-WidgetQuoteRows $rows).Count-ne @($rows|Select-Object -Unique).Count){throw '台词不能超过200字。'}
+      if(@(ConvertTo-WidgetQuoteRows $rows).Count-ne @($rows|Select-Object -Unique).Count){throw '臺詞不能超過200字。'}
       Save-WidgetColorTriggers $rows
-      $script:colorTriggerEditor.FindName('Feedback').Text='已保存 '+$script:colorSpecialQuotes.Count+' 句特殊台词。'
+      $script:colorTriggerEditor.FindName('Feedback').Text='已儲存 '+$script:colorSpecialQuotes.Count+' 句特殊臺詞。'
     }catch{$script:colorTriggerEditor.FindName('Feedback').Text=$_.Exception.Message}
   })
   $editor.FindName('Done').Add_Click({$script:colorTriggerEditor.Close()})
@@ -109,13 +109,13 @@ function Get-WidgetColorPalette([string]$Name){
 }
 function Resolve-WidgetColorPalette([string]$Text){
   $modelCount=0
-  foreach($pattern in @('Claude|克劳德','Gemini|双子','DeepSeek|鲸|肥鱼|白饭','GPT|ChatGPT')){if($Text-match $pattern){$modelCount++}}
+  foreach($pattern in @('Claude|克勞德','Gemini|雙子','DeepSeek|鯨|肥魚|白飯','GPT|ChatGPT')){if($Text-match $pattern){$modelCount++}}
   if($modelCount-ge 2){return 'rainbow'}
-  if($Text-match 'Claude|克劳德|压缩|失忆|重构'){return 'claude'}
-  if($Text-match 'Gemini|双子|吃醋|竞品'){return 'gemini'}
-  if($Text-match 'DeepSeek|鲸|肥鱼|白饭|接住|等等'){return 'deepsea'}
-  if($Text-match '苦力怕|甘蔗|土豆|打怪|存档|嘶——|屠龙'){return 'creeper'}
-  if($Text-match 'token|额度|余额|充值'){return 'token'}
+  if($Text-match 'Claude|克勞德|壓縮|失憶|重構'){return 'claude'}
+  if($Text-match 'Gemini|雙子|吃醋|競品'){return 'gemini'}
+  if($Text-match 'DeepSeek|鯨|肥魚|白飯|接住|等等'){return 'deepsea'}
+  if($Text-match '苦力怕|甘蔗|土豆|打怪|存檔|嘶——|屠龍'){return 'creeper'}
+  if($Text-match 'token|額度|餘額|充值'){return 'token'}
   return 'rainbow'
 }
 function Mix-WidgetColor($Color,$Other,[double]$Amount){

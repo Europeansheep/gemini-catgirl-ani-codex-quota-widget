@@ -1,4 +1,4 @@
-param([string]$ResultFile)
+﻿param([string]$ResultFile)
 $ErrorActionPreference='Stop';$app=Split-Path $PSScriptRoot -Parent
 $helper=@'
 public static class MusicQuietStartupProbe {

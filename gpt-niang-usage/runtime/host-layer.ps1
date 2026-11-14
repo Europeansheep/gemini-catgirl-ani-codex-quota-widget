@@ -1,4 +1,4 @@
-if(!('GptWidgetZOrderNative' -as [type])){
+﻿if(!('GptWidgetZOrderNative' -as [type])){
 Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
 public static class GptWidgetZOrderNative {

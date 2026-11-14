@@ -11,7 +11,7 @@ export function widgetUpdating(dataDir) {
   const update=readJson(path.join(dataDir,'update-installing.json'));
   return !!(update?.pid && processAlive(update.pid));
 }
-export const updatingSnapshot=()=>({ok:false,queryOk:false,retryable:true,errorCode:'UPDATING',error:'挂件正在更新，请稍后重试',windows:[],clearPrevious:true});
+export const updatingSnapshot=()=>({ok:false,queryOk:false,retryable:true,errorCode:'UPDATING',error:'桌寵正在更新，請稍後重試',windows:[],clearPrevious:true});
 
 // All callers request the same single writer; even headless MCP/control queries
 // use watch.mjs instead of starting a separate account query.
@@ -29,7 +29,7 @@ export async function requestRefresh(config,configPath,{timeoutMs=45000,startWor
   const requestFile=path.join(config.dataDir,'refresh-requests',id+'.json');
   const resultFile=path.join(config.dataDir,'refresh-results',id+'.json');
   try {
-    if(Date.now()-at>=timeoutMs)return {ok:false,queryOk:false,error:'额度刷新超时，请稍后重试',windows:[],clearPrevious:true};
+    if(Date.now()-at>=timeoutMs)return {ok:false,queryOk:false,error:'額度更新超時，請稍後重試',windows:[],clearPrevious:true};
     atomicJson(requestFile,{id,at,expiresAt:at+timeoutMs});
     let lastStart=at;
     if(!healthyWorker(config.dataDir))startWorker();
@@ -42,7 +42,7 @@ export async function requestRefresh(config,configPath,{timeoutMs=45000,startWor
       }
       await pause(pollMs);
     }
-    return {ok:false,queryOk:false,error:'额度刷新超时，请稍后重试',windows:[],clearPrevious:true};
+    return {ok:false,queryOk:false,error:'額度更新超時，請稍後重試',windows:[],clearPrevious:true};
   } finally {
     for(const file of [requestFile,resultFile])try{fs.unlinkSync(file);}catch{}
   }

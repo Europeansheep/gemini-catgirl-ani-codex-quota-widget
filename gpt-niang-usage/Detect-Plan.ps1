@@ -1,4 +1,4 @@
-param([switch]$Json)
+﻿param([switch]$Json)
 $ErrorActionPreference='Stop'
 $nodeCommand=Get-Command node.exe -ErrorAction SilentlyContinue
 $nodePath=if($nodeCommand){$nodeCommand.Source}else{$null}

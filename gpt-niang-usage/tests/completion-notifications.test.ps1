@@ -96,7 +96,7 @@ try{
   }
   Tick-CompletionNotifications $true
   Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion' -and $script:completionDisplayCount-eq 1) 'Pending state directly opens one completion scene'
-  Assert ($script:ui.QuoteText.Tag-ceq "Codex`n有回复已结束") 'Reminder explicitly separates the brand and the complete Chinese sentence'
+  Assert ($script:ui.QuoteText.Tag-ceq "Codex`n有回覆已結束") 'Reminder explicitly separates the brand and the complete Chinese sentence'
   Assert ($script:quoteLayout.lines-eq 2) 'Reminder fits exactly two lines without wrapping its Chinese sentence'
   Assert (!(Test-Path -LiteralPath $refreshFile)) 'Reminder does not refresh quota'
   Assert ($script:widgetQuoteLastByDataDir.Count-eq $quoteDecisions) 'Reminder does not consume random quote selection'

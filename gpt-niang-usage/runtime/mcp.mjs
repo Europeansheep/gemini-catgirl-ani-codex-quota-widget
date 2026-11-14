@@ -7,7 +7,7 @@ import {requestRefresh} from './refresh-client.mjs';
 import {pluginVersion} from './metadata.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const send=m=>process.stdout.write(JSON.stringify(m)+'\n');
-const tool={name:'get_codex_usage',description:'自动识别当前 ChatGPT 套餐，读取 Codex 实际返回的额度窗口（如 5 小时、每周、30 天），返回已用、剩余百分比与北京时间重置时间。只读，不创建聊天或调用模型。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
+const tool={name:'get_codex_usage',description:'自動識別當前 ChatGPT 方案，讀取 Codex 實際返回的額度視窗（如 5 小時、每週、30 天），返回已用、剩餘百分比與北京時間重置時間。只讀，不創建聊天或調用模型。',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:true}};
 async function handle(m){
   if(!m || typeof m!=='object' || Array.isArray(m) || typeof m.method!=='string'){send({jsonrpc:'2.0',id:null,error:{code:-32600,message:'Invalid Request'}});return;}
   if(m.id===undefined)return;
@@ -22,14 +22,14 @@ async function handle(m){
         const configPath=path.join(root,'installation.json');
         const config=JSON.parse(fs.readFileSync(configPath,'utf8').replace(/^\uFEFF/,''));
         const r=await requestRefresh(config,configPath);
-        const data={ok:r.ok,queryOk:r.queryOk,source:'Codex 官方订阅额度接口',plan:r.plan,planLabel:r.planLabel,planKnown:r.planKnown,planSource:r.planSource,authType:r.authType,errorCode:r.errorCode,observedAt:r.observedAt?new Date(r.observedAt).toISOString():null,error:r.error,windows:(r.windows??[]).map(w=>({...w,state:freshness(w,r.observedAt),resetBeijing:Number.isFinite(w.resetsAt) && w.resetsAt>0?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(w.resetsAt*1000)):null}))};
+        const data={ok:r.ok,queryOk:r.queryOk,source:'Codex 官方訂閱額度接口',plan:r.plan,planLabel:r.planLabel,planKnown:r.planKnown,planSource:r.planSource,authType:r.authType,errorCode:r.errorCode,observedAt:r.observedAt?new Date(r.observedAt).toISOString():null,error:r.error,windows:(r.windows??[]).map(w=>({...w,state:freshness(w,r.observedAt),resetBeijing:Number.isFinite(w.resetsAt) && w.resetsAt>0?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(w.resetsAt*1000)):null}))};
         if(r.retryable)data.retryable=true;
         result={content:[{type:'text',text:JSON.stringify(data)}],isError:!r.ok || !r.queryOk};break;
       }
       default:send({jsonrpc:'2.0',id:m.id,error:{code:-32601,message:'Method not found'}});return;
     }
     send({jsonrpc:'2.0',id:m.id,result});
-  }catch{send({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'GPT 娘额度服务暂不可用，请检查本地安装'}});}
+  }catch{send({jsonrpc:'2.0',id:m.id,error:{code:-32603,message:'GPT 娘額度服務暫不可用，請檢查本地安裝'}});}
 }
 readline.createInterface({input:process.stdin}).on('line',line=>{
   if(line.length>1024*1024)return;

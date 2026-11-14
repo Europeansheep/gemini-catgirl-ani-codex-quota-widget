@@ -1,4 +1,4 @@
-function Initialize-WidgetQuoteLayouts([string]$AppDir){
+﻿function Initialize-WidgetQuoteLayouts([string]$AppDir){
   $script:quoteLayoutMap=@{};$script:quoteLayoutHints=@{};$script:quoteLayoutCache=@{}
   $file=Join-Path $AppDir 'assets\quote-layouts.json'
   if(![IO.File]::Exists($file)){return}

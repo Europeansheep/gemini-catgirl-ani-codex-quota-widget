@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot)
+﻿param([string]$TestRoot=$PSScriptRoot)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 . (Join-Path (Split-Path $TestRoot -Parent) 'runtime\host-occlusion.ps1')

@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $appDir=Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'supervisor-task.ps1')
 try{

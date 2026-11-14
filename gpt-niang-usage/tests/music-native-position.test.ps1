@@ -1,4 +1,4 @@
-param([string]$ResultFile)
+﻿param([string]$ResultFile)
 $ErrorActionPreference='Stop';$app=Split-Path $PSScriptRoot -Parent
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 . (Join-Path $app 'runtime/host-follow.ps1')

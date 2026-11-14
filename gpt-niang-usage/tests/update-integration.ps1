@@ -1,4 +1,4 @@
-# Optional real Codex CLI / Task Scheduler test. It uses a private Codex home,
+﻿# Optional real Codex CLI / Task Scheduler test. It uses a private Codex home,
 # a dedicated task name, temporary shortcut and launcher, and never opens a GUI.
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent

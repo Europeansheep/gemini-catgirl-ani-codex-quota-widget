@@ -1,4 +1,4 @@
-$script:widgetMusic=$null
+﻿$script:widgetMusic=$null
 $script:musicColorEnabled=$false
 $script:musicLastError=$null
 function Initialize-WidgetMusicTypes {
@@ -35,7 +35,7 @@ function Stop-WidgetMusic([switch]$KeepPosition) {
 function Set-WidgetMusicEnabled([bool]$Enabled) {
   if(!$Enabled){Stop-WidgetMusic;return}
   if(Test-WidgetMusicActive){return}
-  if(!$script:window.IsVisible){throw '请先显示挂件再开启音乐律动。'}
+  if(!$script:window.IsVisible){throw '請先顯示桌寵再開啟音樂律動。'}
   try{
     Hide-Quota
     Initialize-WidgetMusicTypes
@@ -52,7 +52,7 @@ function Set-WidgetMusicEnabled([bool]$Enabled) {
     if($script:settingsMenuUi.MusicEnabled){$script:settingsMenuUi.MusicEnabled.IsChecked=$true}
   }catch{
     $script:musicLastError=$_.Exception.Message;Stop-WidgetMusic
-    [Windows.MessageBox]::Show(('音乐律动暂时无法启动：'+$script:musicLastError),'GPT 娘')|Out-Null
+    [Windows.MessageBox]::Show(('音樂律動暫時無法啟動：'+$script:musicLastError),'GPT 娘')|Out-Null
   }
 }
 function Update-WidgetMusicPlacement($Frame,[double]$Dpi,[double]$X,[double]$Y,[bool]$Visible) {

@@ -55,7 +55,7 @@ refresh=createRefreshQueue(async()=>{
   for(const request of batch)activeRequestIds.add(request.id);
   try {
     const next=await readUsage(resolveCodexExecutable(config.codexPath),{onAccount:accountKey=>{
-      if(status?.accountKey!==accountKey || !accountKey)save({ok:false,queryOk:false,accountKey,error:'正在读取当前账户额度…',windows:[],checkedAt:Date.now()});
+      if(status?.accountKey!==accountKey || !accountKey)save({ok:false,queryOk:false,accountKey,error:'正在讀取當前帳戶額度…',windows:[],checkedAt:Date.now()});
     }});
     save(mergeUsageSnapshot(status,next));
     ipc.complete(pipeBatch,status);
@@ -72,7 +72,7 @@ refresh=createRefreshQueue(async()=>{
 }});
 
 // Persisted snapshots have not yet been matched to the current login.
-save({ok:false,queryOk:false,error:'正在读取当前账户额度…',windows:[],checkedAt:Date.now()});
+save({ok:false,queryOk:false,error:'正在讀取當前帳戶額度…',windows:[],checkedAt:Date.now()});
 health();
 if(parentPid)void refresh.request();
 heartbeat=setInterval(()=>{

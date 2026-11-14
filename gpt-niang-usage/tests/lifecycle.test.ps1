@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot)
+﻿param([string]$TestRoot=$PSScriptRoot)
 $ErrorActionPreference='Stop'
 $script:assertions=0
 function Assert-Lifecycle([bool]$Condition,[string]$Message){

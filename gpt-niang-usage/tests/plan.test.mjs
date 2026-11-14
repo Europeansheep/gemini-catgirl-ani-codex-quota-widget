@@ -39,8 +39,8 @@ test('Go 30-day and Pro exhausted windows retain labels, percentages and null re
   assert.deepEqual(go.windows,[{label:'30 天',minutes:43200,used:0,remaining:100,resetsAt:null}]);
   const pro=normalizeLimits({rateLimits:{planType:'pro',primary:window(300,100),secondary:window(10080,5)}});
   assert.equal(pro.planLabel,'Pro');assert.deepEqual(pro.windows.map(w=>w.remaining),[0,95]);
-  assert.equal(quotaWindowLabel(75),'75 分钟');assert.equal(quotaWindowLabel(60),'1 小时');
-  assert.equal(quotaWindowLabel(1440),'1 天');assert.equal(quotaWindowLabel(10080),'每周');
+  assert.equal(quotaWindowLabel(75),'75 分鐘');assert.equal(quotaWindowLabel(60),'1 小時');
+  assert.equal(quotaWindowLabel(1440),'1 天');assert.equal(quotaWindowLabel(10080),'每週');
 });
 test('known, unknown, absent and stale account plan metadata are distinguished',()=>{
   assert.deepEqual(identifyPlan('plus','pro','chatgpt'),{plan:'pro',planLabel:'Pro',planKnown:true,planSource:'rateLimits',authType:'chatgpt'});
@@ -86,11 +86,11 @@ test('no windows, malformed windows and unsupported authentication do not masque
 // PR #9 regression cases, resolved using the existing exact-duration labels.
 test('transport slots and calendar-like durations do not determine plan window meaning',()=>{
   const swapped=normalizeLimits({rateLimits:{planType:'pro',primary:window(10080,10),secondary:window(300,20)}});
-  assert.deepEqual(swapped.windows.map(w=>[w.label,w.minutes,w.remaining]),[['5 小时',300,80],['每周',10080,90]]);
+  assert.deepEqual(swapped.windows.map(w=>[w.label,w.minutes,w.remaining]),[['5 小時',300,80],['每週',10080,90]]);
   const monthly=normalizeLimits({rateLimits:{planType:'team',primary:window(10080,5),secondary:window(43800,7)}});
   assert.equal(monthly.queryOk,true);
-  assert.deepEqual(monthly.windows.map(w=>[w.label,w.minutes,w.remaining]),[['每周',10080,95],['730 小时',43800,93]]);
-  for(const [minutes,label] of [[40320,'28 天'],[43200,'30 天'],[44640,'31 天'],[21600,'15 天'],[90,'90 分钟']]) {
+  assert.deepEqual(monthly.windows.map(w=>[w.label,w.minutes,w.remaining]),[['每週',10080,95],['730 小時',43800,93]]);
+  for(const [minutes,label] of [[40320,'28 天'],[43200,'30 天'],[44640,'31 天'],[21600,'15 天'],[90,'90 分鐘']]) {
     const actual=normalizeLimits({rateLimits:{primary:window(minutes)}});
     assert.equal(actual.queryOk,true);assert.equal(actual.windows[0].label,label);
   }

@@ -1,15 +1,15 @@
 ﻿# Local character images are decoded into detached pixels before they reach WPF.
 # Imports own a normalized PNG; selected IDs are saved by widget.ps1.
 function Resolve-WidgetCharacterPath([string]$Root,[string]$File) {
-  if(!$File -or [IO.Path]::IsPathRooted($File)){throw '角色图片路径必须位于角色目录中。'}
+  if(!$File -or [IO.Path]::IsPathRooted($File)){throw '角色圖片路徑必須位於角色目錄中。'}
   $base=[IO.Path]::GetFullPath($Root).TrimEnd([char[]]@('\','/'))+[IO.Path]::DirectorySeparatorChar
   $path=[IO.Path]::GetFullPath((Join-Path $Root $File))
-  if(!$path.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)){throw '角色图片路径超出了角色目录。'}
+  if(!$path.StartsWith($base,[StringComparison]::OrdinalIgnoreCase)){throw '角色圖片路徑超出了角色目錄。'}
   # A local manifest cannot use a link to point at another directory.
   $check=$path
   while($check.Length-ge $base.TrimEnd([char[]]@('\','/')).Length){
     if([IO.File]::Exists($check) -or [IO.Directory]::Exists($check)){
-      if(([IO.File]::GetAttributes($check)-band [IO.FileAttributes]::ReparsePoint)-ne 0){throw '角色图片目录不能使用文件链接。'}
+      if(([IO.File]::GetAttributes($check)-band [IO.FileAttributes]::ReparsePoint)-ne 0){throw '角色圖片目錄不能使用檔案鏈接。'}
     }
     if([string]::Equals($check,$base.TrimEnd([char[]]@('\','/')),[StringComparison]::OrdinalIgnoreCase)){break}
     $check=[IO.Path]::GetDirectoryName($check)
@@ -20,9 +20,9 @@ function Resolve-WidgetCharacterPath([string]$Root,[string]$File) {
 
 function Read-WidgetCharacterCatalog([string]$Path) {
   if(![IO.File]::Exists($Path)){return [pscustomobject]@{version=1;characters=@();removed=@()}}
-  if(([IO.FileInfo]::new($Path)).Length-gt 1MB){throw '角色清单过大。'}
+  if(([IO.FileInfo]::new($Path)).Length-gt 1MB){throw '角色清單過大。'}
   $value=[IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8)|ConvertFrom-Json -ErrorAction Stop
-  if($null-eq $value -or $value.version-ne 1 -or !$value.PSObject.Properties['characters']){throw '角色清单格式无效。'}
+  if($null-eq $value -or $value.version-ne 1 -or !$value.PSObject.Properties['characters']){throw '角色清單格式無效。'}
   if(!$value.PSObject.Properties['removed']){$value|Add-Member -NotePropertyName removed -NotePropertyValue @()}
   return $value
 }
@@ -44,11 +44,16 @@ function Get-WidgetCharacters([string]$AppDir,[string]$DataDir) {
   $rows=New-Object 'System.Collections.Generic.List[object]'
   $seen=@{}
   # The classic character remains available if either catalog is damaged.
-  $rows.Add([pscustomobject]@{id='gpt-dragon';name='龙娘1';kind='built-in';path=(Join-Path $assets 'gpt-dragon-niang-bust.png')})
+  $rows.Add([pscustomobject]@{id='gpt-dragon';name='龍娘1';kind='built-in';path=(Join-Path $assets 'gpt-dragon-niang-bust.png')})
   $seen['gpt-dragon']=$true
   try{
     foreach($entry in @(Read-WidgetCharacterRows (Join-Path $assets 'characters.json'))){
-      if($entry.id-isnot [string] -or $entry.id-notmatch '^[a-z][a-z0-9-]{0,63}$' -or $seen.ContainsKey($entry.id)){continue}
+      if($entry.id-isnot [string] -or $entry.id-notmatch '^[a-z][a-z0-9-]{0,63}$'){continue}
+      if($entry.id-eq 'gpt-dragon'){
+        if($entry.name-is [string] -and $entry.name.Trim() -and $entry.name.Length-le 80){$rows[0].name=$entry.name.Trim()}
+        continue
+      }
+      if($seen.ContainsKey($entry.id)){continue}
       if($entry.name-isnot [string] -or !$entry.name.Trim() -or $entry.name.Length-gt 80){continue}
       if($entry.file-isnot [string]){continue}
       try{$path=Resolve-WidgetCharacterPath $assets $entry.file}catch{continue}
@@ -76,19 +81,19 @@ function Get-WidgetCharacter([string]$AppDir,[string]$DataDir,[string]$Id) {
 }
 
 function Read-WidgetCharacterImage([string]$Path) {
-  if(!$Path -or $Path-match '^[a-z][a-z0-9+.-]*://'){throw '请选择电脑上的图片文件。'}
+  if(!$Path -or $Path-match '^[a-z][a-z0-9+.-]*://'){throw '請選擇電腦上的圖片檔案。'}
   $extension=[IO.Path]::GetExtension($Path).ToLowerInvariant()
-  if($extension-notin @('.png','.jpg','.jpeg','.bmp','.gif')){throw '支持 PNG、JPG、BMP 和 GIF 图片；GIF 使用第一帧。'}
+  if($extension-notin @('.png','.jpg','.jpeg','.bmp','.gif')){throw '支持 PNG、JPG、BMP 和 GIF 圖片；GIF 使用第一幀。'}
   $stream=$null
   try{
     $stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-    if($stream.Length-eq 0 -or $stream.Length-gt 20MB){throw '图片不能为空，且不能超过 20 MB。'}
+    if($stream.Length-eq 0 -or $stream.Length-gt 20MB){throw '圖片不能為空，且不能超過 20 MB。'}
     # OnDemand reads the image header first, so the dimension guard precedes pixel allocation.
     $decoder=[Windows.Media.Imaging.BitmapDecoder]::Create($stream,[Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,[Windows.Media.Imaging.BitmapCacheOption]::OnDemand)
-    if($decoder-isnot [Windows.Media.Imaging.PngBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.JpegBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.BmpBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.GifBitmapDecoder]){throw '图片格式不受支持。'}
-    if($decoder.Frames.Count-lt 1){throw '图片没有可用的画面。'}
+    if($decoder-isnot [Windows.Media.Imaging.PngBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.JpegBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.BmpBitmapDecoder] -and $decoder-isnot [Windows.Media.Imaging.GifBitmapDecoder]){throw '圖片格式不受支持。'}
+    if($decoder.Frames.Count-lt 1){throw '圖片沒有可用的畫面。'}
     $frame=$decoder.Frames[0];$width=$frame.PixelWidth;$height=$frame.PixelHeight
-    if($width-lt 1 -or $height-lt 1 -or $width-gt 4096 -or $height-gt 4096 -or ([long]$width*$height)-gt 16000000){throw '图片尺寸不能超过 4096 × 4096，且不能超过 1600 万像素。'}
+    if($width-lt 1 -or $height-lt 1 -or $width-gt 4096 -or $height-gt 4096 -or ([long]$width*$height)-gt 16000000){throw '圖片尺寸不能超過 4096 × 4096，且不能超過 1600 萬像素。'}
     $converted=[Windows.Media.Imaging.FormatConvertedBitmap]::new($frame,[Windows.Media.PixelFormats]::Bgra32,$null,0)
     $stride=$width*4;$pixels=New-Object byte[] ($stride*$height)
     $converted.CopyPixels($pixels,$stride,0)
@@ -96,8 +101,8 @@ function Read-WidgetCharacterImage([string]$Path) {
     $image.Freeze()
     return $image
   }catch{
-    if($_.Exception.Message-match '^(请选择|支持 |图片)'){throw}
-    throw '图片无法读取，请选择完整的 PNG、JPG、BMP 或 GIF 文件。'
+    if($_.Exception.Message-match '^(請選擇|支持 |圖片)'){throw}
+    throw '圖片無法讀取，請選擇完整的 PNG、JPG、BMP 或 GIF 檔案。'
   }finally{if($stream){$stream.Dispose()}}
 }
 
@@ -120,7 +125,7 @@ function Import-WidgetCharacter([string]$DataDir,[string]$SourcePath) {
   $probe.CopyPixels($probePixels,$probe.PixelWidth*4,0)
   $visible=$false
   for($i=3;$i-lt $probePixels.Length;$i+=4){if($probePixels[$i]-gt 10){$visible=$true;break}}
-  if(!$visible){throw '图片没有可见像素，请换一张有内容的图片。'}
+  if(!$visible){throw '圖片沒有可見像素，請換一張有內容的圖片。'}
   $catalogPath=Join-Path $DataDir 'characters.json'
   $catalog=Read-WidgetCharacterCatalog $catalogPath
   $directory=Join-Path $DataDir 'characters'
@@ -168,14 +173,14 @@ function Get-WidgetRemovedCharacters([string]$DataDir) {
 }
 
 function Remove-WidgetCharacter([string]$DataDir,[string]$Id) {
-  if($Id-notmatch '^custom-[0-9a-f]{32}$'){throw '只能移除自己导入的角色。'}
+  if($Id-notmatch '^custom-[0-9a-f]{32}$'){throw '只能移除自己匯入的角色。'}
   $catalogPath=Join-Path $DataDir 'characters.json';$catalog=Read-WidgetCharacterCatalog $catalogPath
   $matches=@($catalog.characters|Where-Object{$_.id-ceq $Id})
-  if($matches.Count-ne 1 -or $matches[0].file-ne ($Id+'.png')){throw '找不到可移除的导入角色。'}
+  if($matches.Count-ne 1 -or $matches[0].file-ne ($Id+'.png')){throw '找不到可移除的匯入角色。'}
   $entry=$matches[0];$directory=Join-Path $DataDir 'characters'
   $source=Resolve-WidgetCharacterPath $directory $entry.file
   $removedDirectory=Join-Path $directory 'removed';$destination=Resolve-WidgetCharacterPath $removedDirectory $entry.file
-  if(![IO.File]::Exists($source) -or [IO.File]::Exists($destination)){throw '角色图片无法移入恢复目录。'}
+  if(![IO.File]::Exists($source) -or [IO.File]::Exists($destination)){throw '角色圖片無法移入恢復目錄。'}
   $null=[IO.Directory]::CreateDirectory($removedDirectory)
   $moved=$false
   try{
@@ -192,14 +197,14 @@ function Remove-WidgetCharacter([string]$DataDir,[string]$Id) {
 }
 
 function Restore-WidgetCharacter([string]$DataDir,[string]$Id) {
-  if($Id-notmatch '^custom-[0-9a-f]{32}$'){throw '找不到可恢复的导入角色。'}
+  if($Id-notmatch '^custom-[0-9a-f]{32}$'){throw '找不到可恢復的匯入角色。'}
   $catalogPath=Join-Path $DataDir 'characters.json';$catalog=Read-WidgetCharacterCatalog $catalogPath
   $matches=@($catalog.removed|Where-Object{$_.id-ceq $Id})
-  if($matches.Count-ne 1 -or $matches[0].file-ne ($Id+'.png') -or @($catalog.characters|Where-Object{$_.id-ceq $Id}).Count-gt 0){throw '找不到可恢复的导入角色。'}
+  if($matches.Count-ne 1 -or $matches[0].file-ne ($Id+'.png') -or @($catalog.characters|Where-Object{$_.id-ceq $Id}).Count-gt 0){throw '找不到可恢復的匯入角色。'}
   $entry=$matches[0];$directory=Join-Path $DataDir 'characters'
   $source=Resolve-WidgetCharacterPath (Join-Path $directory 'removed') $entry.file
   $destination=Resolve-WidgetCharacterPath $directory $entry.file
-  if(![IO.File]::Exists($source) -or [IO.File]::Exists($destination)){throw '角色图片无法从恢复目录取回。'}
+  if(![IO.File]::Exists($source) -or [IO.File]::Exists($destination)){throw '角色圖片無法從恢復目錄取回。'}
   $moved=$false
   try{
     [IO.File]::Move($source,$destination);$moved=$true

@@ -13,7 +13,7 @@ test('Business personal cap works without primary or secondary windows',()=>{
   assert.equal(r.ok,true);assert.equal(r.queryOk,true);assert.equal(r.plan,'business');
   assert.equal(r.windows.length,1);
   const q=r.windows[0];
-  assert.equal(q.kind,'individual');assert.equal(q.label,'个人额度');assert.equal(q.minutes,null);
+  assert.equal(q.kind,'individual');assert.equal(q.label,'個人額度');assert.equal(q.minutes,null);
   assert.equal(q.remaining,48);assert.equal(q.used,52);assert.equal(q.total,4000);
   assert.equal(q.amountUsed,2082.8820300102234);assert.equal(q.amountRemaining,4000-q.amountUsed);
   assert.equal(q.resetsAt,2000000000);
@@ -133,7 +133,7 @@ test('account read protocol error clears a snapshot whose account cannot be veri
   const previous=normalizeLimits({rateLimits:{primary:w(12)}},1000);
   const snapshot=mergeUsageSnapshot(previous,response,2000);
   assert.equal(snapshot.ok,false);assert.deepEqual(snapshot.windows,[]);assert.equal(snapshot.checkedAt,2000);
-  assert.equal(snapshot.error,'暂时无法读取登录状态');
+  assert.equal(snapshot.error,'暫時無法讀取登入狀態');
 });
 
 test('a missing reset keeps the valid percentage and does not invent expiry',()=>{
@@ -205,7 +205,7 @@ test('non-object JSON protocol messages are ignored without crashing the worker'
     return proc;
   };
   const result=await readUsage('fake-codex',{spawnProcess,timeoutMs:25});
-  assert.equal(result.ok,false);assert.equal(result.clearPrevious,true);assert.match(result.error,/超时/);
+  assert.equal(result.ok,false);assert.equal(result.clearPrevious,true);assert.match(result.error,/超時/);
 });
 
 test('out-of-order quota responses cannot bypass account verification',async()=>{

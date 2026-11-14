@@ -50,7 +50,7 @@ try{
   try{
     foreach($slot in @('press','release')){
       $items=@($script:settingsMenuUi['AudioSlot_'+$slot].Items)
-      foreach($action in @(@{title='选择WAV';name='import'},@{title='设为无声';name='clear'},@{title='试听';name='preview'})){
+      foreach($action in @(@{title='選擇WAV';name='import'},@{title='設為無聲';name='clear'},@{title='試聽';name='preview'})){
         $item=@($items|Where-Object{$_.Header-is [string] -and $_.Header.StartsWith($action.title)})[0]
         $item.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
         $record=$script:audioCommands[-1]
@@ -68,12 +68,20 @@ try{
   Assert-Equal (Test-WidgetUpdateEditor) $true 'Open character gallery defers updater installation'
   $script:characterGallery=$null
   Assert-Equal (Test-WidgetUpdateEditor) $false 'Closed gallery returns to updater idle'
-  $expected=@('查看额度','刷新额度','换一句台词','更换形象','外观设置','声音与点击','编辑我的语录','音乐律动','自动语录','回答结束提醒','显示与位置','更新','退出 GPT 娘')
+  $expected=@('查看額度','更新額度 / 切換模型視角','換一句臺詞','✦ 切換龍娘 / 貓娘 (Alt+Q)','✦ 雙開模式：同時召喚兩隻 (Alt+W)','自動依前景視窗變身 (Codex ⇄ ANI)','✦ 貓娘額度排序','更換形象','外觀設定','聲音與點擊','編輯我的語錄','音樂律動','自動語錄','回答結束提醒','顯示與位置','更新','退出 GPT 娘')
   Assert-Equal $script:settingsMenuUi.MusicEnabled.IsChecked $false 'Music capture starts only after an explicit enable'
   Assert-Equal $script:settingsMenuUi.MusicEnabled.Items.Count 0 'Music is one direct toggle without a second mode'
   Assert-Equal ($null-eq $script:settingsMenuUi.MusicColor) $true 'Music color has no separate toggle'
   $actual=@($script:context.Items|Where-Object{$_.Header-is [string]}|ForEach-Object{$_.Header})
   Assert-Equal ($actual-join '|') ($expected-join '|') 'Menu entries and removed title block'
+  Assert-Equal $script:settingsMenuUi.AgyOrderArgon.IsChecked $true 'Argon-first quota priority defaults checked'
+  Assert-Equal $script:settingsMenuUi.AgyOrderGemini.IsChecked $false 'Gemini-first quota priority defaults unchecked'
+  $script:settingsMenuUi.AgyOrderGemini.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:agyQuotaOrder 'gemini-first' 'Clicking Gemini Standard Priority applies gemini-first'
+  Assert-Equal $script:settingsMenuUi.AgyOrderGemini.IsChecked $true 'Gemini-first radio checked after switch'
+  Assert-Equal $script:settingsMenuUi.AgyOrderArgon.IsChecked $false 'Argon-first radio unchecked cleanly'
+  $script:settingsMenuUi.AgyOrderArgon.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:agyQuotaOrder 'argon-first' 'Clicking Argon Priority switches back to argon-first'
   Assert-Equal $script:settingsMenuUi.Completion.IsChecked $false 'Reply reminders default off'
   Assert-Equal $script:settingsMenuUi.Completion.StaysOpenOnClick $true 'Reply reminder toggle retains menu interaction'
   Assert-Equal $script:settingsMenuUi.AutoQuoteEnabled.IsChecked $false 'Automatic quotes default off'
@@ -93,7 +101,7 @@ try{
   Assert-Equal $script:autoQuoteEnabled $false 'Menu disables automatic quotes'
   Assert-Equal $script:autoQuoteIntervalSeconds 900 'Disabling remembers the selected interval'
   Assert-Equal $script:settingsMenuUi.AutoQuoteEnabled.StaysOpenOnClick $true 'Toggle retains the menu'
-  Assert-Equal $script:settingsMenuUi.UpdateVersion.Header '当前版本：1.3.2' 'Update menu shows actual version'
+  Assert-Equal $script:settingsMenuUi.UpdateVersion.Header '當前版本：1.3.2' 'Update menu shows actual version'
   Assert-Equal $script:settingsMenuUi.AutoUpdate.IsChecked $true 'Automatic updates are on initially'
   $script:settingsMenuUi.AutoUpdate.IsChecked=$false
   $script:settingsMenuUi.AutoUpdate.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))

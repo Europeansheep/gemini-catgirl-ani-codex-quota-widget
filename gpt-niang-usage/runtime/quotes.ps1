@@ -31,10 +31,10 @@ function ConvertTo-WidgetQuoteRows($Value) {
 function Read-WidgetQuoteFile([string]$Path) {
   # Bound the parse cost: the editor can write a large text dump, and this
   # file is re-read whenever a quote is displayed.
-  if(([IO.FileInfo]::new($Path)).Length-gt 1MB){throw '语录文件超过 1 MB，请精简后重试。'}
+  if(([IO.FileInfo]::new($Path)).Length-gt 1MB){throw '語錄檔案超過 1 MB，請精簡後重試。'}
   $json=[IO.File]::ReadAllText($Path,[Text.Encoding]::UTF8) | ConvertFrom-Json -ErrorAction Stop
   $rows=@(ConvertTo-WidgetQuoteRows $json)
-  if($rows.Count-gt 5000){throw '语录条数超过 5000，请精简后重试。'}
+  if($rows.Count-gt 5000){throw '語錄條數超過 5000，請精簡後重試。'}
   $rows
 }
 
@@ -44,15 +44,15 @@ function Get-WidgetQuoteSettings([string]$DataDir) {
   if([IO.File]::Exists($customPath)){
     try{
       $rows=@(Read-WidgetQuoteFile $customPath)
-      if($rows.Count-gt 0){$source='custom'}else{$problem='自定义语录没有有效条目，已使用内置语录。'}
-    }catch{$problem='自定义语录无法读取，已使用内置语录。'}
+      if($rows.Count-gt 0){$source='custom'}else{$problem='自訂語錄沒有有效條目，已使用內建語錄。'}
+    }catch{$problem='自訂語錄無法讀取，已使用內建語錄。'}
   }
   if($rows.Count-eq 0){
     try{$rows=@(Read-WidgetQuoteFile $script:widgetQuotesBuiltInPath)}catch{$rows=@()}
   }
   if($rows.Count-eq 0){
     $source='fallback'
-    $rows=@([pscustomobject]@{text='Ciallo～ 今天也请多关照。';weight=1.0},[pscustomobject]@{text='我在这儿，慢慢来就好。';weight=1.0})
+    $rows=@([pscustomobject]@{text='Ciallo～ 今天也請多關照。';weight=1.0},[pscustomobject]@{text='我在這兒，慢慢來就好。';weight=1.0})
   }
   [pscustomobject]@{source=$source;quotes=@($rows);customPath=$customPath;error=$problem}
 }
@@ -73,7 +73,7 @@ function Get-WidgetQuote([string]$DataDir) {
 
 function Save-WidgetQuotes([string]$DataDir,$Quotes) {
   $rows=@(ConvertTo-WidgetQuoteRows $Quotes)
-  if($rows.Count-eq 0){throw '请至少填写一条有效语录；每条最多 200 字，权重须大于 0 且不超过 1000。'}
+  if($rows.Count-eq 0){throw '請至少填寫一條有效語錄；每條最多 200 字，權重須大於 0 且不超過 1000。'}
   $null=[IO.Directory]::CreateDirectory($DataDir)
   $file=Join-Path $DataDir 'quotes.json'
   $temp=$file+'.'+$PID+'.tmp'
@@ -115,7 +115,7 @@ function Reset-WidgetAutoQuoteSchedule([long]$Now=[DateTimeOffset]::UtcNow.ToUni
 }
 
 function Set-WidgetAutoQuoteSettings([bool]$Enabled,[int]$Seconds) {
-  if(@(60,300,900)-notcontains $Seconds){throw '请选择 1、5 或 15 分钟。'}
+  if(@(60,300,900)-notcontains $Seconds){throw '請選擇 1、5 或 15 分鐘。'}
   $script:autoQuoteEnabled=$Enabled;$script:autoQuoteIntervalSeconds=$Seconds
   Reset-WidgetAutoQuoteSchedule
   Save-Settings

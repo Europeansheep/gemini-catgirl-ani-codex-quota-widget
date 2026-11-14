@@ -1,5 +1,16 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
+if(!(Get-Command node.exe -ErrorAction SilentlyContinue)){
+  $cfgFile=Join-Path $source 'installation.json'
+  if(Test-Path -LiteralPath $cfgFile){
+    try{
+      $cfg=Get-Content -LiteralPath $cfgFile -Raw -Encoding UTF8|ConvertFrom-Json
+      if($cfg.nodePath -and (Test-Path -LiteralPath $cfg.nodePath)){
+        $env:PATH=(Split-Path $cfg.nodePath -Parent)+';'+$env:PATH
+      }
+    }catch{}
+  }
+}
 # Dot source into this test scope; no task/shortcut/CLI installation is performed.
 . (Join-Path $source 'runtime\update-helper.ps1') -FunctionsOnly
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $source 'runtime\update-ui.ps1'),[Text.Encoding]::UTF8)))
@@ -56,8 +67,10 @@ function New-Fixture([string]$Name,[switch]$Embedded) {
   foreach($name in @('package.json','.codex-plugin\plugin.json')){
     $file=Join-Path $app $name;$value=Read-WidgetUpdateJson $file;$value.version='1.3.2';Write-WidgetSupervisorJson $file $value
   }
+  $sourceMarketplace=Join-Path (Split-Path $source -Parent) '.agents\plugins\marketplace.json'
   $metadata=Join-Path $root '.agents\plugins';$null=New-Item -ItemType Directory -Path $metadata -Force
-  Copy-Item -LiteralPath (Join-Path (Split-Path $source -Parent) '.agents\plugins\marketplace.json') -Destination $metadata
+  if(Test-Path -LiteralPath $sourceMarketplace){Copy-Item -LiteralPath $sourceMarketplace -Destination $metadata}
+  else{Write-WidgetSupervisorJson (Join-Path $metadata 'marketplace.json') @{name='gpt-niang-local';plugins=@(@{name='gpt-niang-usage';source='./gpt-niang-usage'})}}
   $data=if($Embedded){Join-Path $root 'state'}else{Join-Path $case 'state'}
   $null=New-Item -ItemType Directory -Path $data -Force
   Write-WidgetSupervisorJson (Join-Path $app 'installation.json') @{appDir=$app;dataDir=$data;version='1.3.2';codexPath='isolated-codex';updateAgent=$script:agent}
@@ -68,7 +81,8 @@ function New-Fixture([string]$Name,[switch]$Embedded) {
   $candidate=Join-Path $job 'package\bundle';$null=New-Item -ItemType Directory -Path $candidate -Force
   Copy-Item -LiteralPath $source -Destination (Join-Path $candidate 'gpt-niang-usage') -Recurse
   $candidateMetadata=Join-Path $candidate '.agents\plugins';$null=New-Item -ItemType Directory -Path $candidateMetadata -Force
-  Copy-Item -LiteralPath (Join-Path (Split-Path $source -Parent) '.agents\plugins\marketplace.json') -Destination $candidateMetadata
+  if(Test-Path -LiteralPath $sourceMarketplace){Copy-Item -LiteralPath $sourceMarketplace -Destination $candidateMetadata}
+  else{Write-WidgetSupervisorJson (Join-Path $candidateMetadata 'marketplace.json') @{name='gpt-niang-local';plugins=@(@{name='gpt-niang-usage';source='./gpt-niang-usage'})}}
   foreach($name in @('package.json','.codex-plugin\plugin.json')){
     $file=Join-Path $candidate ('gpt-niang-usage\'+$name);$value=Read-WidgetUpdateJson $file;$value.version='1.3.3';Write-WidgetSupervisorJson $file $value
   }

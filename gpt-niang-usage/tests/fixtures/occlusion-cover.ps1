@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Root)
+﻿param([Parameter(Mandatory=$true)][string]$Root)
 $ErrorActionPreference='Stop'
 $resolved=(Resolve-Path -LiteralPath $Root).Path
 $temp=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')+'\'

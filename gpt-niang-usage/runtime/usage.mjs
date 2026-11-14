@@ -23,7 +23,7 @@ function normalizeIndividual(raw) {
     ?(total>0 && amountUsed!==null?Math.max(0,100*(1-amountUsed/total)):null)
     :(typeof supplied==='number' && Number.isFinite(supplied) && supplied>=0 && supplied<=100?supplied:null);
   if(remaining===null)return null;
-  return {kind:'individual',label:'个人额度',minutes:null,used:100-remaining,remaining,
+  return {kind:'individual',label:'個人額度',minutes:null,used:100-remaining,remaining,
     resetsAt:resetTime(raw.resetsAt),total,amountUsed,
     amountRemaining:total!==null && amountUsed!==null?Math.max(0,total-amountUsed):null};
 }
@@ -31,7 +31,7 @@ function normalizeIndividual(raw) {
 export function normalizeLimits(result, now=Date.now()) {
   const hasBuckets=result && Object.hasOwn(result,'rateLimitsByLimitId') && result.rateLimitsByLimitId!==null;
   const limit = hasBuckets ? result.rateLimitsByLimitId?.codex : result?.rateLimits;
-  if(!limit || typeof limit!=='object' || Array.isArray(limit))return {ok:false,queryOk:false,source:'official',observedAt:now,...identifyPlan(null,null),windows:[],errorCode:'INVALID_LIMITS',error:'Codex 额度接口未返回有效额度数据'};
+  if(!limit || typeof limit!=='object' || Array.isArray(limit))return {ok:false,queryOk:false,source:'official',observedAt:now,...identifyPlan(null,null),windows:[],errorCode:'INVALID_LIMITS',error:'Codex 額度接口未返回有效額度資料'};
   const windows = [];
   let invalid=false;
   for (const key of ['primary','secondary']) {
@@ -50,7 +50,7 @@ export function normalizeLimits(result, now=Date.now()) {
     const individual=normalizeIndividual(limit.individualLimit);
     if(individual)windows.unshift(individual);else invalid=true;
   }
-  return {ok:windows.length>0,queryOk:!invalid,source:'official',observedAt:now,...identifyPlan(null,limit.planType),windows,...(invalid?{errorCode:'INVALID_WINDOWS',error:'Codex 额度接口返回的窗口数据不完整'}:windows.length===0?{errorCode:'NO_WINDOWS',error:'当前账户未提供可显示的额度窗口'}:{})};
+  return {ok:windows.length>0,queryOk:!invalid,source:'official',observedAt:now,...identifyPlan(null,limit.planType),windows,...(invalid?{errorCode:'INVALID_WINDOWS',error:'Codex 額度接口返回的視窗資料不完整'}:windows.length===0?{errorCode:'NO_WINDOWS',error:'當前帳戶未提供可顯示的額度視窗'}:{})};
 }
 
 // Only a fingerprint of public account/read identity fields is persisted.
@@ -121,16 +121,16 @@ export function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccount=()=
       stopChild();
       resolve(data);
     };
-    const timer=setTimeout(()=>finish(failure('查询超时，稍后重试')),timeoutMs);
+    const timer=setTimeout(()=>finish(failure('查詢超時，稍後重試')),timeoutMs);
     try{proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});}
-    catch{finish(failure('Codex 额度服务暂不可用'));return;}
+    catch{finish(failure('Codex 額度服務暫不可用'));return;}
     process.once('exit',stopChild);
     proc.stderr.on('data',()=>{}).on('error',()=>{});
-    proc.on('error',error=>finish(failure(error.code==='ENOENT'?'未找到 Codex 程序，请检查客户端安装':'无法启动 Codex 额度服务',error.code)));
-    proc.on('close',()=>finish(failure('Codex 额度服务已结束')));
-    proc.stdout.on('error',()=>finish(failure('Codex 额度连接已结束')));
-    proc.stdin.on('error',()=>finish(failure('Codex 额度连接已结束')));
-    const send=data=>{try{proc.stdin.write(JSON.stringify(data)+'\n');}catch{finish(failure('额度连接不可用'));}};
+    proc.on('error',error=>finish(failure(error.code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',error.code)));
+    proc.on('close',()=>finish(failure('Codex 額度服務已結束')));
+    proc.stdout.on('error',()=>finish(failure('Codex 額度連接已結束')));
+    proc.stdin.on('error',()=>finish(failure('Codex 額度連接已結束')));
+    const send=data=>{try{proc.stdin.write(JSON.stringify(data)+'\n');}catch{finish(failure('額度連接不可用'));}};
     lines=readline.createInterface({input:proc.stdout});
     lines.on('line',line=>{
       if(finished)return;
@@ -139,35 +139,35 @@ export function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccount=()=
       if(!m || typeof m!=='object' || Array.isArray(m))return;
       if(m.id!==expectedId)return;
       if(m.id===1){
-        if(m.error)return finish(failure('Codex 额度接口未就绪'));
+        if(m.error)return finish(failure('Codex 額度接口未就緒'));
         expectedId=null;
         send({method:'initialized',params:{}});
         expectedId=2;
         send({id:2,method:'account/read',params:{refreshToken:false}});
       } else if(m.id===2){
-        if(m.error)return finish(failure('暂时无法读取登录状态'));
+        if(m.error)return finish(failure('暫時無法讀取登入狀態'));
         const type=m.result?.account?.type;
         account=m.result?.account;
         planInfo=identifyPlan(account?.planType,null,type??null);
         // Account details and credentials are neither stored nor displayed.
-        if(type!=='chatgpt' && type!=='chatgptAuthTokens')return finish(failure('请在 Codex 中使用 ChatGPT 账号登录（API Key 不提供订阅额度）','AUTH_MODE_UNSUPPORTED'));
+        if(type!=='chatgpt' && type!=='chatgptAuthTokens')return finish(failure('請在 Codex 中使用 ChatGPT 帳號登錄（API Key 不提供訂閱額度）','AUTH_MODE_UNSUPPORTED'));
         accountKey=accountFingerprint(m.result.account);
-        try{onAccount(accountKey);}catch{return finish(failure('无法保存账户切换状态'));}
+        try{onAccount(accountKey);}catch{return finish(failure('無法儲存帳戶切換狀態'));}
         expectedId=3;
         send({id:3,method:'account/rateLimits/read',params:{}});
       } else if(m.id===3){
-        if(m.error)return finish(failure('暂时无法读取额度，请检查登录状态或稍后重试','RATE_LIMITS_READ_FAILED'));
+        if(m.error)return finish(failure('暫時無法讀取額度，請檢查登入狀態或稍後重試','RATE_LIMITS_READ_FAILED'));
         const data=normalizeLimits(m.result);
         planInfo=identifyPlan(account?.planType,data.plan,account?.type);
         Object.assign(data,planInfo);
         const currentKey=accountFingerprint({...account,planType:data.plan});
-        if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return finish(failure('无法保存套餐切换状态'));}}
+        if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return finish(failure('無法儲存方案切換狀態'));}}
         data.clearPrevious=(data.queryOk && !data.ok) || !accountKey;
         data.accountKey=accountKey;
         finish(data);
       }
     });
-    send({id:1,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘额度挂件',version:pluginVersion}}});
+    send({id:1,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘額度桌寵',version:pluginVersion}}});
   });
 }
 

@@ -107,28 +107,28 @@ public sealed class GptClickAudioQueue : IDisposable {
 function Read-WidgetPcmWave([string]$Path) {
     $file=[IO.File]::OpenRead($Path)
     try{
-        if($file.Length-gt 10MB){throw '音效文件超过10MiB。'}
+        if($file.Length-gt 10MB){throw '音效檔案超過10MiB。'}
         $bytes=[byte[]]::new([int]$file.Length);$read=0
-        while($read-lt $bytes.Length){$n=$file.Read($bytes,$read,$bytes.Length-$read);if(!$n){throw 'WAV文件不完整。'};$read+=$n}
-        if($file.Length-ne $bytes.Length){throw '音效读取期间发生变化，请重试。'}
+        while($read-lt $bytes.Length){$n=$file.Read($bytes,$read,$bytes.Length-$read);if(!$n){throw 'WAV檔案不完整。'};$read+=$n}
+        if($file.Length-ne $bytes.Length){throw '音效讀取期間發生變化，請重試。'}
     }finally{$file.Dispose()}
-    if($bytes.Length-lt 12 -or [Text.Encoding]::ASCII.GetString($bytes,0,4)-ne 'RIFF' -or [Text.Encoding]::ASCII.GetString($bytes,8,4)-ne 'WAVE' -or [long][BitConverter]::ToUInt32($bytes,4)+8-ne $bytes.Length){throw 'WAV文件损坏或不完整。'}
+    if($bytes.Length-lt 12 -or [Text.Encoding]::ASCII.GetString($bytes,0,4)-ne 'RIFF' -or [Text.Encoding]::ASCII.GetString($bytes,8,4)-ne 'WAVE' -or [long][BitConverter]::ToUInt32($bytes,4)+8-ne $bytes.Length){throw 'WAV檔案損壞或不完整。'}
     $formatSeen=$false;$dataSeen=$false;$offset=12;$dataOffset=0;$dataLength=0;$rate=0;$align=0
     while($offset-lt $bytes.Length){
-        if($offset+8-gt $bytes.Length){throw 'WAV文件不完整。'}
+        if($offset+8-gt $bytes.Length){throw 'WAV檔案不完整。'}
         $tag=[Text.Encoding]::ASCII.GetString($bytes,$offset,4);$size=[long][BitConverter]::ToUInt32($bytes,$offset+4);$body=$offset+8
-        if($size+($size%2)-gt $bytes.Length-$body){throw 'WAV数据块不完整。'}
+        if($size+($size%2)-gt $bytes.Length-$body){throw 'WAV資料塊不完整。'}
         if($tag-eq 'fmt '){
-            if($formatSeen -or $size-lt 16){throw 'WAV格式块无效。'};$formatSeen=$true
+            if($formatSeen -or $size-lt 16){throw 'WAV格式塊無效。'};$formatSeen=$true
             $channels=[BitConverter]::ToUInt16($bytes,$body+2);$rate=[BitConverter]::ToUInt32($bytes,$body+4);$align=[BitConverter]::ToUInt16($bytes,$body+12)
-            if([BitConverter]::ToUInt16($bytes,$body)-ne 1 -or [BitConverter]::ToUInt16($bytes,$body+14)-ne 16 -or $channels-notin @(1,2) -or $rate-lt 8000 -or $rate-gt 192000 -or $align-ne $channels*2 -or [BitConverter]::ToUInt32($bytes,$body+8)-ne [long]$rate*$align){throw '缓存不是有效的16位PCM WAV。'}
+            if([BitConverter]::ToUInt16($bytes,$body)-ne 1 -or [BitConverter]::ToUInt16($bytes,$body+14)-ne 16 -or $channels-notin @(1,2) -or $rate-lt 8000 -or $rate-gt 192000 -or $align-ne $channels*2 -or [BitConverter]::ToUInt32($bytes,$body+8)-ne [long]$rate*$align){throw '快取不是有效的16位PCM WAV。'}
         }elseif($tag-eq 'data'){
-            if($dataSeen){throw 'WAV文件有重复音频块。'};$dataSeen=$true;$dataOffset=$body;$dataLength=[int]$size
+            if($dataSeen){throw 'WAV檔案有重復音頻塊。'};$dataSeen=$true;$dataOffset=$body;$dataLength=[int]$size
         }
         $offset=$body+$size+($size%2)
     }
-    if(!$formatSeen -or !$dataSeen -or $dataLength-le 0 -or $dataLength%$align-ne 0){throw 'WAV音频数据无效。'}
-    if([long]$dataLength-gt [long]$rate*$align*5){throw '音效超过5秒，请选择不超过5秒的文件。'}
+    if(!$formatSeen -or !$dataSeen -or $dataLength-le 0 -or $dataLength%$align-ne 0){throw 'WAV音頻資料無效。'}
+    if([long]$dataLength-gt [long]$rate*$align*5){throw '音效超過5秒，請選擇不超過5秒的檔案。'}
     return @{Bytes=$bytes;Offset=$dataOffset;Length=$dataLength;Duration=([double]$dataLength/$align/$rate)}
 }
 function Get-WidgetWaveSeconds([string]$Path){return (Read-WidgetPcmWave $Path).Duration}
@@ -153,7 +153,7 @@ function Read-WidgetAudioPreferences([string]$DataDir) {
             if($entry.file-isnot [string] -or $entry.file-cnotmatch '^[a-f0-9]{32}\.wav$' -or $entry.name-isnot [string] -or $entry.name.Length-gt 255){throw 'Invalid audio entry'}
             $prefs[$slot]=@{file=$entry.file;name=$entry.name}
         }
-    }catch{$prefs=@{version=1;mode='custom';press=$null;release=$null;loadError='音效设置无法读取，请重新选择音效。'}}
+    }catch{$prefs=@{version=1;mode='custom';press=$null;release=$null;loadError='音效設定無法讀取，請重新選擇音效。'}}
     return $prefs
 }
 function Copy-WidgetAudioPreferences($Preferences) {
@@ -162,7 +162,7 @@ function Copy-WidgetAudioPreferences($Preferences) {
     return $copy
 }
 function Write-WidgetAudioPreferences([string]$DataDir,$Preferences) {
-    if(!$DataDir){throw '个人音效目录不可用。'}
+    if(!$DataDir){throw '個人音效目錄不可用。'}
     $file=Join-Path $DataDir 'audio-preferences.json';$temporary=$file+'.'+[Guid]::NewGuid().ToString('N')+'.tmp'
     try{
         [IO.File]::WriteAllText($temporary,($Preferences|ConvertTo-Json -Depth 5),[Text.UTF8Encoding]::new($false))
@@ -199,7 +199,7 @@ function New-WidgetAudioState([string]$AppDir,[string]$DataDir,$Preferences) {
                 if($slot-eq 'press'){$audio.Duration=$duration}
             }catch{
                 if($Preferences.mode-eq 'builtin'){throw}
-                $audio.Errors[$slot]='文件不可用，请重新选择。'
+                $audio.Errors[$slot]='檔案不可用，請重新選擇。'
             }
         }
         $timer.Add_Tick({
@@ -298,11 +298,11 @@ function Remove-WidgetUnusedAudioFiles($Audio,$Preferences) {
 }
 function Set-WidgetAudioPreferences($Preferences,[string]$RequiredSlot) {
     $audio=$script:gptNiangAudio
-    if(!$audio){throw '声音播放器尚未就绪。'}
+    if(!$audio){throw '聲音播放器尚未就緒。'}
     $candidate=$null
     try{
         $candidate=New-WidgetAudioState $audio.AppDir $audio.DataDir $Preferences
-        if($RequiredSlot -and !$candidate[$RequiredSlot]){throw '音效无法加载，原设置已保留。'}
+        if($RequiredSlot -and !$candidate[$RequiredSlot]){throw '音效無法載入，原設定已保留。'}
         Write-WidgetAudioPreferences $audio.DataDir $Preferences
     }catch{Close-WidgetAudioState $candidate;throw}
     Close-WidgetAudio;$script:gptNiangAudio=$candidate
@@ -310,7 +310,7 @@ function Set-WidgetAudioPreferences($Preferences,[string]$RequiredSlot) {
 function Import-WidgetAudio([ValidateSet('press','release')][string]$Slot,[string]$Path) {
     if(!$Path){return $false}
     $audio=$script:gptNiangAudio
-    if(!$audio -or !$audio.DataDir){throw '个人音效目录不可用。'}
+    if(!$audio -or !$audio.DataDir){throw '個人音效目錄不可用。'}
     $directory=Join-Path $audio.DataDir 'sounds';$null=[IO.Directory]::CreateDirectory($directory)
     $filename=[Guid]::NewGuid().ToString('N')+'.wav';$target=Join-Path $directory $filename
     $process=$null;$committed=$false
@@ -321,16 +321,16 @@ function Import-WidgetAudio([ValidateSet('press','release')][string]$Slot,[strin
         $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
         $info.StandardOutputEncoding=[Text.UTF8Encoding]::new($false)
         $process=[Diagnostics.Process]::new();$process.StartInfo=$info
-        if(!$process.Start()){throw '音效转换无法启动。'}
-        if(!$process.WaitForExit(5000)){$process.Kill();$null=$process.WaitForExit(1000);throw '音效读取超时，请换一个文件。'}
+        if(!$process.Start()){throw '音效轉換無法啟動。'}
+        if(!$process.WaitForExit(5000)){$process.Kill();$null=$process.WaitForExit(1000);throw '音效讀取超時，請換一個檔案。'}
         $result=$process.StandardOutput.ReadToEnd()|ConvertFrom-Json
         if(!$result.ok -or $process.ExitCode-ne 0){
             $message=switch($result.error){
-                'too_long'{'音效超过5秒，请选择不超过5秒的文件。'}
-                'too_large'{'音效文件超过10MiB，请选择较小的文件。'}
-                'unsupported'{'不支持这种WAV编码，请选择其他音效文件。'}
-                'io'{'无法读取或保存音效，请检查文件和个人目录。'}
-                default{'WAV文件损坏或不完整，无法导入。'}
+                'too_long'{'音效超過5秒，請選擇不超過5秒的檔案。'}
+                'too_large'{'音效檔案超過10MiB，請選擇較小的檔案。'}
+                'unsupported'{'不支持這種WAV編碼，請選擇其他音效檔案。'}
+                'io'{'無法讀取或儲存音效，請檢查檔案和個人目錄。'}
+                default{'WAV檔案損壞或不完整，無法匯入。'}
             }
             throw $message
         }
@@ -359,11 +359,11 @@ function Invoke-WidgetAudioPreview([ValidateSet('press','release')][string]$Slot
     try{
         $clip=New-WidgetAudioClip $source (Get-WidgetAudioVolume)
         $audio.Queue.Play($clip)
-    }catch{throw ($audio.Preferences[$Slot].name+[Environment]::NewLine+'音效文件不可用，请重新选择。')}
+    }catch{throw ($audio.Preferences[$Slot].name+[Environment]::NewLine+'音效檔案不可用，請重新選擇。')}
 }
 function Select-WidgetAudioFile {
     $dialog=[Microsoft.Win32.OpenFileDialog]::new()
-    $dialog.Title='选择WAV音效，最长5秒';$dialog.Filter='WAV音效 (*.wav)|*.wav';$dialog.Multiselect=$false;$dialog.CheckFileExists=$true
+    $dialog.Title='選擇WAV音效，最長5秒';$dialog.Filter='WAV音效 (*.wav)|*.wav';$dialog.Multiselect=$false;$dialog.CheckFileExists=$true
     if($dialog.ShowDialog($script:window)-eq $true){return $dialog.FileName}
     return $null
 }
@@ -392,7 +392,7 @@ function Get-WidgetAudioStatus {
     if($audio.Press -or $audio.Release){$status.backend='winmm.PlaySound'}
     foreach($slot in @('press','release')){
         $entry=$audio.Preferences[$slot];$source=Get-WidgetCustomAudioPath $audio $slot
-        $status[$slot]=@{name=if($entry){$entry.name}else{'无声'};configured=[bool]$entry;available=([bool]$source -and [IO.File]::Exists($source) -and !$audio.Errors[$slot]);active=[bool]$audio[$slot];error=$audio.Errors[$slot]}
+        $status[$slot]=@{name=if($entry){$entry.name}else{'無聲'};configured=[bool]$entry;available=([bool]$source -and [IO.File]::Exists($source) -and !$audio.Errors[$slot]);active=[bool]$audio[$slot];error=$audio.Errors[$slot]}
     }
     return $status
 }

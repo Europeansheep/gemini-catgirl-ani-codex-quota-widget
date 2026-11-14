@@ -1,4 +1,4 @@
-param([switch]$Supervisor)
+﻿param([switch]$Supervisor)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'supervisor-task.ps1')
 . (Join-Path $PSScriptRoot 'update-common.ps1')

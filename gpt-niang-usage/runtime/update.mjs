@@ -266,9 +266,9 @@ export function runUpdate(config,options={}) {
   if(jobs.has(key))return jobs.get(key);
   const job=performUpdate(config,options).finally(()=>jobs.delete(key));jobs.set(key,job);return job;
 }
-async function performUpdate(config,{mode='manual',agentDir=path.join(process.env.LOCALAPPDATA??'','GPTNiangUsage','update-agent'),fetchBytes=download,cleanup=token=>new Promise((resolve,reject)=>{
+async function performUpdate(config,{mode='manual',agentDir=config.updateAgent??path.join(process.env.LOCALAPPDATA??'','GPTNiangUsage','update-agent'),fetchBytes=download,cleanup=token=>new Promise((resolve,reject)=>{
   const child=spawn(path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(agentDir,'update-helper.ps1'),'-Cleanup','-Token',token],{windowsHide:true,stdio:'ignore'});
-  child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error('更新文件清理未完成，请关闭占用旧文件的程序后重试。')));
+  child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error('更新檔案清理未完成，請關閉佔用舊檔案的程序後重試。')));
 }),waitIdle=async()=>{
   while(!installIdle(config,mode)) {
     if(mode.startsWith('automatic') && !updatePreferences(config.dataDir).automatic)return false;
@@ -283,8 +283,8 @@ async function performUpdate(config,{mode='manual',agentDir=path.join(process.en
   const automatic=mode.startsWith('automatic');
   const stateFile=path.join(config.dataDir,'update-status.json');
   const state=read(stateFile)??{};const report=value=>atomicJson(stateFile,Object.assign(state,value));
-  if(isGitCheckout(config.appDir)){report({phase:'source',message:'源码目录请使用 Git 更新，或另行安装 Release。'});return;}
-  if(Date.now()<(state.retryAfterAt??0)){report({phase:'rate-limited',message:'GitHub 限流，请在允许重试的时间之后检查。'});return;}
+  if(isGitCheckout(config.appDir)){report({phase:'source',message:'源碼目錄請使用 Git 更新，或另行安裝 Release。'});return;}
+  if(Date.now()<(state.retryAfterAt??0)){report({phase:'rate-limited',message:'GitHub 限流，請在允許重試的時間之後檢查。'});return;}
   if(automatic && (!updatePreferences(config.dataDir).automatic || (mode==='automatic' && Date.now()<(state.nextCheckAt??0))))return;
   let lock,jobDir;
   try{lock=acquireUpdateLock(agentDir);}catch(error){report({phase:'failed',message:error.message,nextCheckAt:Date.now()+DAY});return;}
@@ -297,11 +297,11 @@ async function performUpdate(config,{mode='manual',agentDir=path.join(process.en
       if(readTransaction(path.join(agentDir,'update-transaction.json'))?.cleanupPending)throw new Error('Previous update cleanup is still pending');
     }
     if(mode==='cleanup')return;
-    report({phase:'checking',message:'正在检查正式版…',nextCheckAt:Date.now()+DAY,retryAfterAt:0});
+    report({phase:'checking',message:'正在檢查正式版…',nextCheckAt:Date.now()+DAY,retryAfterAt:0});
     const release=JSON.parse((await fetchBytes(RELEASE_API,{api:true,limit:1024*1024})).toString('utf8'));
     const selected=selectRelease(release,config.version);
     if(!selected){report({phase:'current',message:'已是最新正式版。'});return;}
-    report({phase:'downloading',version:selected.version,message:'正在下载更新…',bytes:0});
+    report({phase:'downloading',version:selected.version,message:'正在下載更新…',bytes:0});
     const sums=await fetchBytes(selected.sums.browser_download_url,{limit:1024*1024});
     verifyAssetDigest(sums,selected.sums);
     let lastProgress=0;
@@ -312,12 +312,12 @@ async function performUpdate(config,{mode='manual',agentDir=path.join(process.en
     atomicJson(path.join(jobDir,'update-job.json'),{schema:1,token:lock.owner.token,appDir:config.appDir,dataDir:config.dataDir});
     const archive=path.join(jobDir,'release.zip');fs.writeFileSync(archive,bytes,{flag:'wx'});
     const candidate=extractPackage(zip,path.join(jobDir,'package'));
-    report({phase:'waiting',message:'下载已校验，等待挂件空闲…'});
-    if(!await waitIdle()){report({phase:'cancelled',message:'自动更新已关闭。'});return;}
-    if(automatic && !updatePreferences(config.dataDir).automatic){report({phase:'cancelled',message:'自动更新已关闭。'});return;}
+    report({phase:'waiting',message:'下載已校驗，等待桌寵空閑…'});
+    if(!await waitIdle()){report({phase:'cancelled',message:'自動更新已關閉。'});return;}
+    if(automatic && !updatePreferences(config.dataDir).automatic){report({phase:'cancelled',message:'自動更新已關閉。'});return;}
     const journal={schema:1,token:lock.owner.token,phase:'prepared',appDir:config.appDir,dataDir:config.dataDir,root:path.dirname(config.appDir),candidate,archive,hash,version:selected.version,oldVersion:config.version,mode:automatic?'automatic':'manual',at:new Date().toISOString()};
     atomicJson(path.join(agentDir,'update-transaction.json'),journal);
-    report({phase:'installing',message:'正在安装更新…'});
+    report({phase:'installing',message:'正在安裝更新…'});
     await launch(journal,lock.owner.token);
   } catch(error) {
     const finalJournal=read(path.join(agentDir,'update-transaction.json'));
@@ -341,7 +341,7 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
   }
   const config=read(process.argv[2]);
   if(!config?.appDir || !config.dataDir || !versionParts(config.version) || path.resolve(config.appDir)!==path.dirname(path.resolve(process.argv[2])))throw new Error('Invalid updater configuration');
-  const agentDir=path.join(process.env.LOCALAPPDATA,'GPTNiangUsage','update-agent'),binding=read(path.join(agentDir,'binding.json'));
+  const agentDir=config.updateAgent??path.join(process.env.LOCALAPPDATA,'GPTNiangUsage','update-agent'),binding=read(path.join(agentDir,'binding.json'));
   if(!binding || path.resolve(binding.appDir)!==path.resolve(config.appDir) || path.resolve(binding.dataDir)!==path.resolve(config.dataDir))throw new Error('Updater installation binding mismatch');
   await runUpdate(config,{mode:['automatic','automatic-enabled','cleanup'].includes(process.argv[3])?process.argv[3]:'manual'});
 }

@@ -251,8 +251,8 @@ try{
   Assert-Equal ($closeButton.Content-is [Windows.Shapes.Path]) $true 'Close control uses a vector icon instead of font metrics'
   Assert-Equal $closeButton.Content.Data.GetFlattenedPathGeometry().Figures.Count 2 'Close vector contains two crossing lines'
   Assert-Equal ($null-eq $script:characterGallery.FindName('ImportCharacter')) $true 'Title area has no separate import button'
-  Assert-Equal $script:characterGallery.FindName('TitleDragArea').Child.Text '选择你喜欢的形象' 'Title area has no old subtitle'
-  Assert-Equal $script:characterGallery.FindName('CharacterFeedback').Text '添加新形象时，推荐使用透明背景PNG' 'Footer uses the requested exact hint'
+  Assert-Equal $script:characterGallery.FindName('TitleDragArea').Child.Text '選擇你喜歡的形象' 'Title area has no old subtitle'
+  Assert-Equal $script:characterGallery.FindName('CharacterFeedback').Text '添加新形象時，推薦使用透明背景PNG' 'Footer uses the requested exact hint'
   Assert-Equal ($null-ne $script:characterGallery.FindName('TitleDragArea')) $true 'Gallery exposes a draggable title area'
   $scrollStyle=$script:characterGallery.Resources[[Windows.Controls.Primitives.ScrollBar]]
   Assert-Equal @($scrollStyle.Setters|Where-Object{$_.Property.Name-eq 'Width'})[0].Value 8 'Gallery scrollbar is a custom thin track'
@@ -291,7 +291,7 @@ try{
   Assert-Equal $script:characterId $imported.id 'Cancelling the add picker retains the current selection'
   $selected=@($cards.Children|Where-Object{$_.Tag-eq $imported.id})[0]
   $selectedButton=$selected.Children[0]
-  Assert-Equal $selectedButton.Content.Children[2].Text '✓ 当前使用' 'Imported selection has an explicit current indicator'
+  Assert-Equal $selectedButton.Content.Children[2].Text '✓ 當前使用' 'Imported selection has an explicit current indicator'
   Assert-Equal ([Windows.Media.RenderOptions]::GetBitmapScalingMode($selectedButton.Content.Children[0])) HighQuality 'Gallery previews use high quality scaling'
   Assert-Equal $selectedButton.Content.Children[0].Stretch Uniform 'Gallery preserves arbitrary picture proportions'
   Assert-Equal $selected.Children.Count 2 'Imported card has a separate remove control'

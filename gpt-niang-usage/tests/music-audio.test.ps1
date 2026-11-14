@@ -1,4 +1,4 @@
-param([switch]$Live,[string]$ResultFile,[double]$PlaybackSeconds=3.3)
+﻿param([switch]$Live,[string]$ResultFile,[double]$PlaybackSeconds=3.3)
 $ErrorActionPreference='Stop'
 $app=Split-Path $PSScriptRoot -Parent
 $helper=@'

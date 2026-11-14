@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$ReadyFile)
+﻿param([Parameter(Mandatory=$true)][string]$ReadyFile)
 $ErrorActionPreference='Stop'
 Add-Type -TypeDefinition @'
 using System;using System.IO;

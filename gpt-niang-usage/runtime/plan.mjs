@@ -11,13 +11,13 @@ export function normalizePlan(value) {
 export function identifyPlan(accountPlan,bucketPlan,authType=null) {
   const bucket=normalizePlan(bucketPlan),account=normalizePlan(accountPlan);
   const plan=bucket??account;
-  return {plan,planLabel:plan?(names[plan]??plan):'未知套餐',planKnown:plan!==null && Object.hasOwn(names,plan),planSource:bucket?'rateLimits':account?'account':null,authType};
+  return {plan,planLabel:plan?(names[plan]??plan):'未知方案',planKnown:plan!==null && Object.hasOwn(names,plan),planSource:bucket?'rateLimits':account?'account':null,authType};
 }
 
 export function quotaWindowLabel(minutes) {
-  if(minutes===300)return '5 小时';
-  if(minutes===10080)return '每周';
+  if(minutes===300)return '5 小時';
+  if(minutes===10080)return '每週';
   if(minutes%1440===0)return (minutes/1440)+' 天';
-  if(minutes%60===0)return (minutes/60)+' 小时';
-  return minutes+' 分钟';
+  if(minutes%60===0)return (minutes/60)+' 小時';
+  return minutes+' 分鐘';
 }

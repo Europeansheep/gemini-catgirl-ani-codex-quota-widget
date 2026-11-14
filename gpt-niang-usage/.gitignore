@@ -1,0 +1,22 @@
+# Runtime & dynamic local state (contain host paths, PIDs, local statistics)
+state/
+logs/
+update-agent/
+installation.json
+.mcp.json
+
+# Temporary, preview, and backup artifacts
+*.tmp
+*.bak
+preview.png
+
+# Secret / key safety guards
+.env
+.env.*
+*.pem
+*.pfx
+*.key
+
+# Test temporary fixtures
+tests/character-fixture-*/
+tests/character-startup-fixture-*/

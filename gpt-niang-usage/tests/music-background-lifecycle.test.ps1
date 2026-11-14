@@ -1,4 +1,4 @@
-param([string]$AppDirectory=(Split-Path $PSScriptRoot -Parent),[string]$ResultFile)
+﻿param([string]$AppDirectory=(Split-Path $PSScriptRoot -Parent),[string]$ResultFile)
 $ErrorActionPreference='Stop';$script:appDir=$AppDirectory
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $AppDirectory 'runtime/music.ps1'))));Initialize-WidgetMusicTypes
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $AppDirectory 'runtime/host-follow.ps1'))))

@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource,[string]$ResultFile,[switch]$RequireLiveHost)
+﻿param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource,[string]$ResultFile,[switch]$RequireLiveHost)
 $ErrorActionPreference='Stop'
 $app=Split-Path $TestRoot -Parent
 if(!$WidgetSource){$WidgetSource=Join-Path $app 'widget.ps1'}
@@ -63,9 +63,20 @@ public static class HostIdentityFixture {
   Assert-Host (!$child.HasExited -and $child.ProcessName-eq $name) 'Fixture did not have the required executable name'
   Assert-Host (![HostIdentityProbe]::IsWindowVisible($handle)) 'Test fixture must stay hidden'
   Assert-Host (![GptWidgetNative]::IsCodex($handle)) ('Unrelated executable with matching name/class/style was accepted: '+$name)
+  Assert-Host (![GptWidgetNative]::IsAntigravity($handle)) ('Unrelated window was accepted as Antigravity: '+$name)
   Assert-Host ([GptWidgetNative]::ForegroundHost($handle)-eq [IntPtr]::Zero) 'Window switching accepted an unrelated fixture'
   $fakeCount++
  }
+ $agyPaths=@(
+  @{name='Antigravity';path='C:\Users\Example\AppData\Local\Programs\antigravity\Antigravity.exe';allowed=$true},
+  @{name='Antigravity';path='C:\Program Files\Antigravity\Antigravity.exe';allowed=$true},
+  @{name='chrome';path='C:\Program Files\Google\Chrome\Application\chrome.exe';allowed=$false},
+  @{name='msedge';path='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe';allowed=$false},
+  @{name='powershell';path='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';allowed=$false},
+  @{name='Antigravity';path='C:\Temp\Fake\Antigravity.exe';allowed=$false},
+  @{name='Antigravity';path='';allowed=$false}
+ )
+ foreach($row in $agyPaths){Assert-Host ([GptWidgetNative]::AntigravityExecutable($row.name,$row.path)-eq $row.allowed) ('Unexpected Antigravity path classification: '+$row.name+' / '+$row.path)}
  $paths=@(
   @{path='C:\Program Files\WindowsApps\OpenAI.Codex_26.1013.3656.0_x64__example\app\ChatGPT.exe';allowed=$true},
   @{path='C:\Program Files\WindowsApps\OpenAI.Codex_99.9999.0_x64__example\app\Codex.exe';allowed=$true},

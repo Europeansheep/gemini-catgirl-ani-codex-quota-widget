@@ -1,4 +1,4 @@
-if(!('GptWidgetHostFollower' -as [type])){
+﻿if(!('GptWidgetHostFollower' -as [type])){
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;

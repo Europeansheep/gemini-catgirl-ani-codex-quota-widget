@@ -1,12 +1,16 @@
-param([switch]$CheckOnly,[switch]$Preview,[string]$AppDir=$PSScriptRoot)
+﻿param([switch]$CheckOnly,[switch]$Preview,[switch]$CompanionMode,[string]$AppDir=$PSScriptRoot)
 $ErrorActionPreference='Stop'
 $script:appDir=$AppDir
-$script:configPath=Join-Path $script:appDir 'installation.json'
+$script:checkOnlyMode=[bool]$CheckOnly
+$script:companionMode=[bool]$CompanionMode
+$script:configPath=if($script:companionMode -and (Test-Path -LiteralPath (Join-Path $script:appDir 'companion-config.json'))){Join-Path $script:appDir 'companion-config.json'}else{Join-Path $script:appDir 'installation.json'}
 if(!(Test-Path -LiteralPath $script:configPath)){throw 'Please run Install.ps1 first.'}
 $script:config=Get-Content -LiteralPath $script:configPath -Raw -Encoding UTF8 | ConvertFrom-Json
-$script:dataDir=$script:config.dataDir
+$script:dataDir=if($script:companionMode){Join-Path $script:config.dataDir 'companion-state'}else{$script:config.dataDir}
 $null=New-Item -ItemType Directory -Path $script:dataDir -Force
 . (Join-Path $script:appDir 'runtime\quotes.ps1')
+$aniBridgePath = Join-Path $script:appDir 'runtime\ani-bridge.ps1'
+if (Test-Path -LiteralPath $aniBridgePath) { . $aniBridgePath }
 . (Join-Path $script:appDir 'runtime\completion-notifications.ps1')
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $script:appDir 'runtime\ui-settings.ps1'),[Text.Encoding]::UTF8)))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $script:appDir 'runtime\characters.ps1'),[Text.Encoding]::UTF8)))
@@ -34,6 +38,14 @@ public static class GptWidgetNative {
   static int CurrentSession(){using(var process=Process.GetCurrentProcess())return process.SessionId;}
   public static bool CodexExecutable(string file){
     return !String.IsNullOrEmpty(file)&&(file.IndexOf("\\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)>=0||file.IndexOf("\\OpenAI\\Codex\\",StringComparison.OrdinalIgnoreCase)>=0);
+  }
+  public static bool AntigravityExecutable(string name,string file){
+    if(String.IsNullOrEmpty(name)||!name.Equals("Antigravity",StringComparison.OrdinalIgnoreCase))return false;
+    if(String.IsNullOrEmpty(file))return false;
+    return file.IndexOf("\\Programs\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
+           file.IndexOf("\\Program Files\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
+           file.IndexOf("\\Program Files (x86)\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
+           file.IndexOf("\\AppData\\Local\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0;
   }
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
@@ -80,11 +92,52 @@ public static class GptWidgetNative {
     EnumWindows((h,p)=>{if(IsWindowVisible(h)&&!IsIconic(h)&&IsCodex(h)){found=h;return false;}return true;},IntPtr.Zero);
     return found;
   }
+  public static bool IsAntigravity(IntPtr h){
+    if(h==IntPtr.Zero)return false;
+    if(!MainWindowStyle(GetWindowLongPtr(h,-16).ToInt64(),GetWindowLongPtr(h,-20).ToInt64()))return false;
+    var title=new StringBuilder(256);GetWindowText(h,title,256);if(title.Length==0)return false;
+    var cls=new StringBuilder(128);GetClassName(h,cls,128);if(cls.ToString()!="Chrome_WidgetWin_1")return false;
+    uint pid;GetWindowThreadProcessId(h,out pid);
+    try{using(var p=Process.GetProcessById((int)pid)){
+      string name=p.ProcessName??"";
+      string file="";
+      try{file=p.MainModule.FileName??"";}catch{}
+      return p.SessionId==Session&&AntigravityExecutable(name,file);
+    }}catch{return false;}
+  }
+  public static IntPtr FindAntigravity(){
+    var f=GetAncestor(GetForegroundWindow(),2);if(IsAntigravity(f))return f;
+    IntPtr found=IntPtr.Zero;
+    EnumWindows((h,p)=>{if(IsWindowVisible(h)&&!IsIconic(h)&&IsAntigravity(h)){found=h;return false;}return true;},IntPtr.Zero);
+    return found;
+  }
   public static int ProcessId(IntPtr h){uint p;GetWindowThreadProcessId(h,out p);return (int)p;}
   public static IntPtr ForegroundHost(IntPtr h){var root=GetAncestor(h,2);return IsCodex(root)?root:IntPtr.Zero;}
   public static string Title(IntPtr h){var b=new StringBuilder(256);GetWindowText(h,b,256);return b.ToString();}
 }
 '@
+function Get-TargetForegroundHost([IntPtr]$Foreground) {
+  $root=[GptWidgetNative]::GetAncestor($Foreground,2)
+  if($script:characterId -eq 'gemini-cat'){
+    if([GptWidgetNative]::IsAntigravity($root)){return $root}
+    if([GptWidgetNative]::IsCodex($root)){return $root}
+    return [IntPtr]::Zero
+  }
+  $codex=[GptWidgetNative]::ForegroundHost($Foreground)
+  if($codex -ne [IntPtr]::Zero){return $codex}
+  if([GptWidgetNative]::IsAntigravity($root)){return $root}
+  return [IntPtr]::Zero
+}
+function Get-TargetHostWindow {
+  if($script:characterId -eq 'gemini-cat'){
+    $agy=[GptWidgetNative]::FindAntigravity()
+    if($agy -ne [IntPtr]::Zero){return $agy}
+    return [GptWidgetNative]::FindCodex()
+  }
+  $codex=[GptWidgetNative]::FindCodex()
+  if($codex -ne [IntPtr]::Zero){return $codex}
+  return [GptWidgetNative]::FindAntigravity()
+}
 Add-Type -TypeDefinition @'
 using System;
 using System.Windows;
@@ -111,13 +164,13 @@ $script:window=[Windows.Markup.XamlReader]::Parse((Get-Content -LiteralPath (Joi
 $script:designWidth=[double]$script:window.FindName('AnimationStage').Width
 $script:designHeight=[double]$script:window.FindName('AnimationStage').Height
 $script:ui=@{}
-foreach($name in @('Root','Bubble','Tail','TailNear','SceneText','QuotaText','QuoteText','BubbleShape','Girl','PressScale','FacingScale','TextFacingScale','Header','Refresh','MenuButton','Status','LiveDot','ShortRow','WeekRow','ShortLabel','WeekLabel','ShortUsed','ShortLeft','ShortReset','ShortBar','WeekUsed','WeekLeft','WeekReset','WeekBar')){$script:ui[$name]=$script:window.FindName($name)}
+foreach($name in @('Root','Bubble','Tail','TailNear','SceneText','QuotaText','QuoteText','BubbleShape','Girl','PressScale','FacingScale','TextFacingScale','SwitchPartner','Header','Refresh','MenuButton','Status','LiveDot','ShortRow','WeekRow','ShortLabel','WeekLabel','ShortUsed','ShortLeft','ShortReset','ShortBar','WeekUsed','WeekLeft','WeekReset','WeekBar')){$script:ui[$name]=$script:window.FindName($name)}
 $script:characterId='gpt-dragon';$script:activeCharacter=$null
 $script:status=$null
 $script:statusStamp=0
 $script:offsetRight=0.0;$script:offsetBottom=0.0;$script:offsetLeft=$null;$script:anchor='right';$script:side='right';$script:scale=1.0;$script:bubbleScale=1.0;$script:collapsed=$true
 $script:soundOn=$true;$script:soundVolume=0.9;$script:bubbleTapAdvance=$false;$script:hideMenu=$false
-$script:followHost=$true;$script:desktopTopmost=$false;$script:desktopLeft=$null;$script:desktopTop=$null
+$script:followHost=$false;$script:desktopTopmost=$false;$script:desktopLeft=$null;$script:desktopTop=$null
 $script:hostReadiness=New-WidgetReadinessState
 $script:bubbleMode='quota';$script:sceneStartedAt=0;$script:sceneDeadline=0;$script:sceneTimer=$null;$script:sceneRevision=0
 $script:resetTimeMode='countdown';$script:resetPhaseTimer=$null
@@ -154,15 +207,17 @@ try{$settings=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8 | Conve
   if($null-ne $settings.desktopTopmost){$script:desktopTopmost=($settings.desktopTopmost-is [bool] -and $settings.desktopTopmost)}
   if($null-ne $settings.desktopLeft){try{$value=[double]$settings.desktopLeft;if(![double]::IsNaN($value)-and ![double]::IsInfinity($value)-and [Math]::Abs($value)-le 100000){$script:desktopLeft=$value}}catch{}}
   if($null-ne $settings.desktopTop){try{$value=[double]$settings.desktopTop;if(![double]::IsNaN($value)-and ![double]::IsInfinity($value)-and [Math]::Abs($value)-le 100000){$script:desktopTop=$value}}catch{}}
+  if($null-ne $settings.collapsed){$script:collapsed=($settings.collapsed-is [bool] -and $settings.collapsed)}
   if($settings.characterId-is [string]){$script:characterId=$settings.characterId}
 }catch{$script:settingsLoadFailed=$true}
 Initialize-WidgetAutoQuoteSettings $settings
 Initialize-CompletionNotificationState $settings
+if (Get-Command Initialize-AniBridgeState -ErrorAction SilentlyContinue) { Initialize-AniBridgeState $settings }
 function Write-WidgetJson($file,$value){
   $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($value|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
   if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,($file+'.bak'),$true)}else{[IO.File]::Move($temp,$file)}
 }
-function Save-Settings {Write-WidgetJson $settingsFile @{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;bubbleScale=$script:bubbleScale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop;characterId=$script:characterId;autoQuoteEnabled=$script:autoQuoteEnabled;autoQuoteIntervalSeconds=$script:autoQuoteIntervalSeconds;taskCompletionBubble=$script:completionNotificationsEnabled}}
+function Save-Settings {Write-WidgetJson $settingsFile @{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;bubbleScale=$script:bubbleScale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop;characterId=$script:characterId;autoQuoteEnabled=$script:autoQuoteEnabled;autoQuoteIntervalSeconds=$script:autoQuoteIntervalSeconds;taskCompletionBubble=$script:completionNotificationsEnabled;autoSwitchByHost=$script:autoSwitchByHost;alertPinEnabled=$script:alertPinEnabled;alertLeft=$script:alertLeft;alertTop=$script:alertTop;agyQuotaOrder=$script:agyQuotaOrder}}
 function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
   if($script:widgetMusic -and $script:widgetMusic.Enabled){Stop-WidgetMusic}
   $character=Get-WidgetCharacter $script:appDir $script:dataDir $Id
@@ -191,7 +246,7 @@ function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
   return $character
 }
 try{$null=Set-WidgetCharacter $script:characterId -NoSave}
-catch{$script:characterLoadNotice='上次使用的图片无法读取，已恢复龙娘1。';$null=Set-WidgetCharacter 'gpt-dragon' -NoSave}
+catch{$script:characterLoadNotice='上次使用的圖片無法讀取，已恢復龍娘1。';$null=Set-WidgetCharacter 'gpt-dragon' -NoSave}
 function Get-WidgetPlacementFrame {
   if($script:followHost){return [GptWidgetNative]::Frame($script:hostHandle)}
   $point=if($null-ne $script:desktopLeft -and $null-ne $script:desktopTop){[Drawing.Point]::new([int]$script:desktopLeft,[int]$script:desktopTop)}else{[Drawing.Point]::new(0,0)}
@@ -292,35 +347,39 @@ function Test-WidgetPlacementFrame($Frame,[double]$Dpi=1) {
   return $Frame -and $Dpi-gt 0 -and ($Frame.Right-$Frame.Left)-ge 64*$Dpi -and ($Frame.Bottom-$Frame.Top)-ge 64*$Dpi
 }
 function Limit-WidgetHorizontalPosition($Frame,[double]$Dpi,[double]$Left) {
-  # Mirror-aware character bounds; transparent bubble space may extend outside.
-  # Use the resting layout so press/rebound never changes the drag limits.
-  $root=$script:ui.Root;$girl=$script:ui.Girl
-  $rootOffset=[Windows.Media.VisualTreeHelper]::GetOffset($root)
-  $girlOffset=[Windows.Media.VisualTreeHelper]::GetOffset($girl)
-  $girlLeft=$girlOffset.X
-  if($script:ui.FacingScale.ScaleX-lt 0){$girlLeft=$root.ActualWidth-$girlOffset.X-$girl.ActualWidth}
-  $leftInStage=$rootOffset.X+$girlLeft
-  $origin=$script:window.PointToScreen([Windows.Point]::new(0,0))
-  $leftPoint=$root.Parent.PointToScreen([Windows.Point]::new($leftInStage,0))
-  $rightPoint=$root.Parent.PointToScreen([Windows.Point]::new(($leftInStage+$girl.ActualWidth),0))
-  $minimum=$Frame.Left-($leftPoint.X-$origin.X)
-  $maximum=$Frame.Right-($rightPoint.X-$origin.X)
-  if($maximum-lt $minimum){return [int][Math]::Round(($minimum+$maximum)/2)}
-  return [int][Math]::Round([Math]::Max($minimum,[Math]::Min($maximum,$Left)))
+  try {
+    $root=$script:ui.Root;$girl=$script:ui.Girl
+    $rootOffset=[Windows.Media.VisualTreeHelper]::GetOffset($root)
+    $girlOffset=[Windows.Media.VisualTreeHelper]::GetOffset($girl)
+    $girlLeft=$girlOffset.X
+    if($script:ui.FacingScale.ScaleX-lt 0){$girlLeft=$root.ActualWidth-$girlOffset.X-$girl.ActualWidth}
+    $leftInStage=$rootOffset.X+$girlLeft
+    $origin=$script:window.PointToScreen([Windows.Point]::new(0,0))
+    $leftPoint=$root.Parent.PointToScreen([Windows.Point]::new($leftInStage,0))
+    $rightPoint=$root.Parent.PointToScreen([Windows.Point]::new(($leftInStage+$girl.ActualWidth),0))
+    $minimum=$Frame.Left-($leftPoint.X-$origin.X)
+    $maximum=$Frame.Right-($rightPoint.X-$origin.X)
+    if($maximum-lt $minimum){return [int][Math]::Round(($minimum+$maximum)/2)}
+    return [int][Math]::Round([Math]::Max($minimum,[Math]::Min($maximum,$Left)))
+  } catch {
+    return [int][Math]::Round([Math]::Max($Frame.Left,[Math]::Min($Frame.Right-200,$Left)))
+  }
 }
 function Limit-WidgetVerticalPosition($Frame,[double]$Dpi,[double]$Top) {
-  # Keep the character inside the frame; the transparent space reserved for
-  # its bubble may extend above it. Ignore transient press/rebound transforms.
-  $root=$script:ui.Root;$girl=$script:ui.Girl
-  $rootOffset=[Windows.Media.VisualTreeHelper]::GetOffset($root)
-  $girlOffset=[Windows.Media.VisualTreeHelper]::GetOffset($girl)
-  $left=$rootOffset.X+$girlOffset.X;$topInStage=$rootOffset.Y+$girlOffset.Y
-  $origin=$script:window.PointToScreen([Windows.Point]::new(0,0))
-  $topPoint=$root.Parent.PointToScreen([Windows.Point]::new($left,$topInStage))
-  $bottomPoint=$root.Parent.PointToScreen([Windows.Point]::new($left,($topInStage+$girl.ActualHeight)))
-  $minimum=$Frame.Top-($topPoint.Y-$origin.Y)
-  $maximum=$Frame.Bottom-($bottomPoint.Y-$origin.Y)
-  return [int][Math]::Round([Math]::Max($minimum,[Math]::Min($maximum,$Top)))
+  try {
+    $root=$script:ui.Root;$girl=$script:ui.Girl
+    $rootOffset=[Windows.Media.VisualTreeHelper]::GetOffset($root)
+    $girlOffset=[Windows.Media.VisualTreeHelper]::GetOffset($girl)
+    $left=$rootOffset.X+$girlOffset.X;$topInStage=$rootOffset.Y+$girlOffset.Y
+    $origin=$script:window.PointToScreen([Windows.Point]::new(0,0))
+    $topPoint=$root.Parent.PointToScreen([Windows.Point]::new($left,$topInStage))
+    $bottomPoint=$root.Parent.PointToScreen([Windows.Point]::new($left,($topInStage+$girl.ActualHeight)))
+    $minimum=$Frame.Top-($topPoint.Y-$origin.Y)
+    $maximum=$Frame.Bottom-($bottomPoint.Y-$origin.Y)
+    return [int][Math]::Round([Math]::Max($minimum,[Math]::Min($maximum,$Top)))
+  } catch {
+    return [int][Math]::Round([Math]::Max($Frame.Top,[Math]::Min($Frame.Bottom-200,$Top)))
+  }
 }
 function Get-WidgetVisibleFrame {
   $frame=[GptWidgetNative]::Frame($script:hostHandle)
@@ -441,18 +500,51 @@ function Apply-Scene {
   Update-BubbleTooltip
 }
 function Update-BubbleTooltip {
-  $copy=if($script:bubbleMode-in @('quote','completion')){$script:ui.QuoteText.Tag}else{
+  $copy=if($script:bubbleMode-in @('quote','completion')){$script:ui.QuoteText.Tag}
+  elseif($script:status -and $script:status.provider -eq 'antigravity'){
     $parts=@()
-    if($script:status.planLabel){$parts+='当前套餐：'+$script:status.planLabel}
+    $head="貓娘 (Antigravity) · $($script:status.groupName)"
+    if($script:status.planLabel){$head+=" [$($script:status.planLabel)]"}
+    $parts+=$head
+    if($script:status.ok -and $script:status.queryOk){
+      foreach($row in (Get-QuotaRows)){
+        if($script:ui[$row.prefix+'Row'].Visibility-ne [Windows.Visibility]::Collapsed){
+          $reset=$script:ui[$row.prefix+'Reset']
+          $detail=if($reset.ToolTip){[string]$reset.ToolTip}else{$reset.Text}
+          $parts+="$($row.label)：$($script:ui[$row.prefix+'Used'].Text)（剩餘 $($script:ui[$row.prefix+'Left'].Text)），$detail"
+        }
+      }
+      $nowSec=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+      foreach($grp in @($script:status.allGroups | Where-Object { $null -ne $_ -and [string]$_.displayName -ne [string]$script:status.groupName })){
+        $winSummary=(@($grp.windows) | ForEach-Object {
+          $wLabel=if($_.minutes -eq 300){'5h'}elseif($_.minutes -eq 10080){'每週'}elseif($_.label){[string]$_.label}else{'配額'}
+          $wHasReset=$null-ne $_.resetsAt -and [double]$_.resetsAt-gt 0
+          $wExpired=$wHasReset -and [double]$_.resetsAt-le $nowSec
+          if($wExpired){"$wLabel 上次 $([double]$_.used)%（待重置）"}else{"$wLabel $([double]$_.remaining)%"}
+        }) -join ' / '
+        if($winSummary){$parts+="$($grp.displayName)：$winSummary"}
+      }
+    }else{
+      $errMsg=if($script:status.error){[string]$script:status.error}else{'無法取得 Antigravity 額度'}
+      $parts+="Antigravity 額度暫無法讀取（$errMsg）"
+    }
+    if($script:agyStats){
+      $parts+="近期對話統計（非額度）：5h $($script:agyStats.total5hTurns) 輪 / 7d $($script:agyStats.total7dTurns) 輪"
+    }
+    ($parts+@($script:ui.Status.Text))-join "`n"
+  }
+  else{
+    $parts=@()
+    if($script:status.planLabel){$parts+='當前方案：'+$script:status.planLabel}
     foreach($row in (Get-QuotaRows)){
       if($script:ui[$row.prefix+'Row'].Visibility-ne [Windows.Visibility]::Collapsed){
         $reset=$script:ui[$row.prefix+'Reset']
         $detail=if($reset.ToolTip){[string]$reset.ToolTip}else{$reset.Text}
         $parts+="$($row.label)：$($script:ui[$row.prefix+'Used'].Text)，$detail"
         if($row.window.kind-eq 'individual'){
-          $q=$row.window;$parts+='公司工作区内的个人限额（非公司总余额）'
+          $q=$row.window;$parts+='公司工作區內的個人限額（非公司總餘額）'
           if($null-ne $q.total -and $null-ne $q.amountUsed){
-            $parts+='额度上限 '+([double]$q.total).ToString('0.##')+' · 已用 '+([double]$q.amountUsed).ToString('0.##')+' · 剩余 '+([double]$q.amountRemaining).ToString('0.##')
+            $parts+='額度上限 '+([double]$q.total).ToString('0.##')+' · 已用 '+([double]$q.amountUsed).ToString('0.##')+' · 剩餘 '+([double]$q.amountRemaining).ToString('0.##')
           }
         }
       }
@@ -462,7 +554,7 @@ function Update-BubbleTooltip {
     $shown=@((Get-QuotaRows)|ForEach-Object{$_.window})
     foreach($q in @($script:status.windows|Where-Object{$null-ne $_ -and $_ -notin $shown})){
       $label=Get-QuotaWindowLabel $q ''
-      $detail=if($q.resetsAt){Format-ResetTime ([long]$q.resetsAt) ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())}else{'未提供重置时间'}
+      $detail=if($q.resetsAt){Format-ResetTime ([long]$q.resetsAt) ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())}else{'未提供重置時間'}
       $parts+=$label+'：已用 '+([double]$q.used).ToString('0.#')+'%，'+$detail
     }
     ($parts+@($script:ui.Status.Text))-join "`n"
@@ -483,6 +575,7 @@ function Switch-Scene([string]$mode){
   Reset-WidgetAutoQuoteSchedule
   $script:sceneRevision++;$script:bubbleMode=$mode
   if($mode-eq 'quote'){$script:ui.QuoteText.Text=Get-WidgetBubbleQuote $script:dataDir;Fit-QuoteText}
+  if($mode-eq 'completion'){$srcName=if($script:lastCompletionSource-eq 'antigravity'){'Antigravity'}else{'Codex'};$script:ui.QuoteText.Text="$srcName`n有回覆已結束";Fit-QuoteText}
   if($script:sceneTimer){$script:sceneTimer.Stop()}
   Animate-Value $script:ui.SceneText ([Windows.UIElement]::OpacityProperty) 0 120
   $script:sceneTimer=New-Object Windows.Threading.DispatcherTimer
@@ -506,6 +599,7 @@ function Next-Bubble {
 }
 function Click-Character {
   if($script:collapsed){Show-Quota}
+  elseif($script:characterId -eq 'gemini-cat' -and (Get-Command Invoke-CatgirlCharacterTap -ErrorAction SilentlyContinue)){Invoke-CatgirlCharacterTap}
   elseif($script:bubbleTapAdvance){Next-Bubble}
   elseif($script:bubbleMode-ne 'quota'){Switch-Scene 'quota'}
   else{Restart-SceneTtl}
@@ -525,6 +619,11 @@ function Tick-WidgetAutoQuote([long]$Now,[bool]$Visible) {
 }
 function Show-Quota {
   $wasCollapsed=$script:collapsed
+  if($wasCollapsed -and $script:characterId -eq 'gemini-cat'){
+    $script:agyQuotaGroupIndex=0
+    $script:agyModelViewIndex=0
+    Update-Quota
+  }
   Open-WidgetBubble 'quota'
   if($wasCollapsed){Request-Refresh}
 }
@@ -535,7 +634,7 @@ function Open-WidgetBubble([ValidateSet('quota','quote','completion')][string]$M
   $script:bubbleEpoch++;$script:collapsed=$false;$script:sceneRevision++
   $script:bubbleMode=$Mode
   if($Mode-eq 'quote'){$script:ui.QuoteText.Text=Get-WidgetBubbleQuote $script:dataDir;Fit-QuoteText}
-  if($Mode-eq 'completion'){$script:ui.QuoteText.Text="Codex`n有回复已结束";Fit-QuoteText}
+  if($Mode-eq 'completion'){$srcName=if($script:lastCompletionSource-eq 'antigravity'){'Antigravity'}else{'Codex'};$script:ui.QuoteText.Text="$srcName`n有回覆已結束";Fit-QuoteText}
   Apply-Scene
   if($script:sceneTimer){$script:sceneTimer.Stop()}
   if($script:closeTimer){$script:closeTimer.Stop();$script:closeTimer=$null}
@@ -584,7 +683,10 @@ function Animate-Press([bool]$down) {
   Animate-Value $script:ui.PressScale ([Windows.Media.ScaleTransform]::ScaleXProperty) $x 220 0 $true
   Animate-Value $script:ui.PressScale ([Windows.Media.ScaleTransform]::ScaleYProperty) $y 220 0 $true
 }
-function Request-Refresh {[IO.File]::WriteAllText((Join-Path $script:dataDir 'refresh.flag'),([DateTime]::UtcNow.ToString('o')+' '+[Guid]::NewGuid().ToString('N')))}
+function Request-Refresh {
+  $targetDir = if ($script:config -and $script:config.dataDir) { $script:config.dataDir } else { $script:dataDir }
+  [IO.File]::WriteAllText((Join-Path $targetDir 'refresh.flag'),([DateTime]::UtcNow.ToString('o')+' '+[Guid]::NewGuid().ToString('N')))
+}
 function Exit-WidgetForSession {
   if($script:followHost){Set-WidgetSupervisorPause -AppDir $script:appDir -HostHandle $script:hostHandle.ToInt64() -HostPid ([GptWidgetNative]::ProcessId($script:hostHandle))}
   else{Write-WidgetSupervisorJson (Join-Path $script:dataDir 'supervisor-pause.json') @{desktop=$true;at=[DateTime]::UtcNow.ToString('o')}}
@@ -610,11 +712,11 @@ function Test-WidgetHit([Windows.Point]$rootPoint){
   return $true
 }
 function Reset-Label($seconds){
-  if($seconds-le 0){return '重置已到 · 等待刷新'}
+  if($seconds-le 0){return '重置已到 · 等待更新'}
   $minutes=[Math]::Ceiling($seconds/60)
-  if($minutes-lt 60){return "$minutes 分钟后重置"}
-  if($minutes-lt 1440){$h=[Math]::Floor($minutes/60);$m=$minutes%60;if($m-eq 0){return "$h 小时后重置"};return "$h 小时 $m 分后重置"}
-  $d=[Math]::Floor($minutes/1440);$h=[Math]::Floor(($minutes%1440)/60);if($h-eq 0){return "$d 天后重置"};return "$d 天 $h 小时后重置"
+  if($minutes-lt 60){return "$minutes 分鐘後重置"}
+  if($minutes-lt 1440){$h=[Math]::Floor($minutes/60);$m=$minutes%60;if($m-eq 0){return "$h 小時後重置"};return "$h 小時 $m 分後重置"}
+  $d=[Math]::Floor($minutes/1440);$h=[Math]::Floor(($minutes%1440)/60);if($h-eq 0){return "$d 天後重置"};return "$d 天 $h 小時後重置"
 }
 function Format-ResetTime([long]$timestamp,[long]$now,[TimeZoneInfo]$timeZone=[TimeZoneInfo]::Local){
   if($timestamp-le $now){return '重置已到，等待更新'}
@@ -629,21 +731,30 @@ function Format-ResetDisplay([long]$timestamp,[long]$now){
 }
 function Get-QuotaWindowLabel($Window,[string]$Fallback){
   if(!$Window){return $Fallback}
-  if($Window.kind-eq 'individual'){return '个人额度'}
+  if($Window.kind-eq 'individual'){return '個人額度'}
+  if($null-eq $Window.minutes){
+    if($Window.label){return [string]$Window.label}
+    return $Fallback
+  }
   $minutes=[long]$Window.minutes
-  if($minutes-eq 300){return '5 小时'}
-  if($minutes-eq 10080){return '每周'}
+  if($minutes-le 0){
+    if($Window.label){return [string]$Window.label}
+    return $Fallback
+  }
+  if($minutes-eq 300){return '5 小時'}
+  if($minutes-eq 10080){return '每週'}
+  if($Window.label -and $Window.id -notin @('5h','week') -and $Window.label-notmatch '^\d+$'){return [string]$Window.label}
   if($minutes%1440-eq 0){return ([string]($minutes/1440))+' 天'}
-  if($minutes%60-eq 0){return ([string]($minutes/60))+' 小时'}
-  return ([string]$minutes)+' 分钟'
+  if($minutes%60-eq 0){return ([string]($minutes/60))+' 小時'}
+  return ([string]$minutes)+' 分鐘'
 }
 function Get-QuotaRows {
   # Reuse two visual rows and keep the original timed-window placement.
-  $windows=@($script:status.windows|Where-Object{$null-ne $_}|Sort-Object minutes)
+  $windows=@($script:status.windows|Where-Object{$null-ne $_}|Sort-Object @{Expression={if($null-eq $_.minutes){[long]::MaxValue}else{[long]$_.minutes}}})
   $individual=@($windows|Where-Object{$_.kind-eq 'individual'})[0]
   if($individual){
     $timed=@($windows|Where-Object{$_.kind-ne 'individual'}|Sort-Object minutes)[0]
-    return @(@{prefix='Short';window=$individual;label='个人额度'},@{prefix='Week';window=$timed;label=(Get-QuotaWindowLabel $timed '其他额度')})
+    return @(@{prefix='Short';window=$individual;label='個人額度'},@{prefix='Week';window=$timed;label=(Get-QuotaWindowLabel $timed '其他額度')})
   }
   $short=@($windows|Where-Object{$_.minutes-eq 300})[0]
   $week=@($windows|Where-Object{$_.minutes-eq 10080})[0]
@@ -651,7 +762,7 @@ function Get-QuotaRows {
   $next=0
   if(!$short -and $next-lt $other.Count){$short=$other[$next];$next++}
   if(!$week -and $next-lt $other.Count){$week=$other[$next]}
-  @(@{prefix='Short';window=$short;label=(Get-QuotaWindowLabel $short '5 小时')},@{prefix='Week';window=$week;label=(Get-QuotaWindowLabel $week '每周')})
+  @(@{prefix='Short';window=$short;label=(Get-QuotaWindowLabel $short '5 小時')},@{prefix='Week';window=$week;label=(Get-QuotaWindowLabel $week '每週')})
 }
 function Set-ResetTimeMode([string]$mode,[long]$nowMilliseconds){
   $script:resetTimeMode=$mode
@@ -662,11 +773,50 @@ function Set-ResetTimeMode([string]$mode,[long]$nowMilliseconds){
   }
 }
 function Update-Quota {
-  $file=Join-Path $script:dataDir 'status.json'
-  try{$stamp=[IO.File]::GetLastWriteTimeUtc($file).Ticks
-    if(!(Test-Path -LiteralPath $file)){$script:status=$null;$script:statusStamp=0}
-    elseif($stamp-ne $script:statusStamp){$script:status=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json;$script:statusStamp=$stamp}
-  }catch{$script:status=$null;$script:statusStamp=0}
+  $isAgy = $script:characterId -eq 'gemini-cat'
+  if ($isAgy) {
+    $agy = $null
+    if (Get-Command Get-AntigravityDynamicStatus -ErrorAction SilentlyContinue) {
+      $agy = Get-AntigravityDynamicStatus
+    }
+    $script:agyStats = $agy
+    if ($script:status -and $script:status.provider -ne 'antigravity') {
+      $script:status = $null
+      $script:statusStamp = 0
+    }
+    if (Get-Command Get-AntigravityQuotaStatus -ErrorAction SilentlyContinue) {
+      $script:status = Get-AntigravityQuotaStatus
+    } else {
+      $script:status = [pscustomobject]@{
+        provider = 'antigravity'; ok = $false; queryOk = $false
+        error = '無法取得 Antigravity 額度'; groupName = 'Gemini Models'; windows = @(); allGroups = @()
+      }
+    }
+  } else {
+    if ($script:status -and $script:status.provider -eq 'antigravity') {
+      $script:status = $null
+      $script:statusStamp = 0
+    }
+    $candidateFiles = @()
+    if ($script:config -and $script:config.dataDir) {
+      $candidateFiles += (Join-Path $script:config.dataDir 'status.json')
+    }
+    if ($script:dataDir) {
+      $candidateFiles += (Join-Path $script:dataDir 'status.json')
+    }
+    $file = $null
+    $bestTicks = 0
+    foreach ($cand in $candidateFiles) {
+      if ($cand -and (Test-Path -LiteralPath $cand)) {
+        $t = [IO.File]::GetLastWriteTimeUtc($cand).Ticks
+        if ($t -gt $bestTicks) { $bestTicks = $t; $file = $cand }
+      }
+    }
+    try{
+      if(!$file){$script:status=$null;$script:statusStamp=0}
+      elseif($bestTicks-ne $script:statusStamp){$script:status=Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json;$script:statusStamp=$bestTicks}
+    }catch{$script:status=$null;$script:statusStamp=0}
+  }
   $now=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   foreach($row in (Get-QuotaRows)){
     $prefix=$row.prefix;$q=$row.window
@@ -675,7 +825,7 @@ function Update-Quota {
     $script:ui[$prefix+'Reset'].ToolTip=$null
     if(!$q){
       $script:ui[$prefix+'Used'].Text='已用 —';$script:ui[$prefix+'Left'].Text='—'
-      $script:ui[$prefix+'Reset'].Text=if($script:status -and $script:status.queryOk-ne $true){'额度读取异常'}else{'暂无额度数据'}
+      $script:ui[$prefix+'Reset'].Text=if($script:status -and $script:status.queryOk-ne $true){'額度讀取異常'}else{'暫無額度資料'}
       $script:ui[$prefix+'Bar'].Width=0;$script:ui[$prefix+'Left'].Foreground=[Windows.Media.BrushConverter]::new().ConvertFromString('#95889F');continue
     }
     $hasReset=$null-ne $q.resetsAt -and [double]$q.resetsAt-gt 0
@@ -683,9 +833,10 @@ function Update-Quota {
     $used=([double]$q.used).ToString('0.#');$left=([double]$q.remaining).ToString('0.#')
     $script:ui[$prefix+'Used'].Text=if($expired){"上次 $used%"}else{"已用 $used%"}
     $script:ui[$prefix+'Left'].Text=if($expired){'—'}else{"$left%"}
-    $script:ui[$prefix+'Reset'].Text=if($hasReset){Format-ResetDisplay ([long]$q.resetsAt) $now}else{'未提供重置时间'}
-    if($hasReset){$script:ui[$prefix+'Reset'].ToolTip='本机时间 '+[DateTimeOffset]::FromUnixTimeSeconds([long]$q.resetsAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')+' 重置 · '+(Reset-Label ([double]$q.resetsAt-$now))}
-    $script:ui[$prefix+'Bar'].Width=if($expired){0}else{184*[double]$q.remaining/100}
+    $script:ui[$prefix+'Reset'].Text=if($hasReset){Format-ResetDisplay ([long]$q.resetsAt) $now}else{'未提供重置時間'}
+    if($hasReset){$script:ui[$prefix+'Reset'].ToolTip='本機時間 '+[DateTimeOffset]::FromUnixTimeSeconds([long]$q.resetsAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')+' 重置 · '+(Reset-Label ([double]$q.resetsAt-$now))}
+    $barRatio=[Math]::Max(0.0,[Math]::Min(100.0,[double]$q.remaining))/100.0
+    $script:ui[$prefix+'Bar'].Width=if($expired){0}else{184*$barRatio}
     $color=if($expired){'#B3A7C0'}elseif([double]$q.used-ge 90){'#D77659'}elseif([double]$q.used-ge 75){'#D0A051'}else{'#9B86C1'}
     $script:ui[$prefix+'Bar'].Background=[Windows.Media.BrushConverter]::new().ConvertFromString($color)
     $valueColor=if($expired){'#95889F'}elseif([double]$q.used-ge 90){'#B74839'}elseif([double]$q.used-ge 75){'#A06C1C'}else{'#745A98'}
@@ -694,25 +845,35 @@ function Update-Quota {
   $script:ui.WeekRow.Margin=if($script:ui.ShortRow.Visibility-eq [Windows.Visibility]::Collapsed){[Windows.Thickness]::new(0,1,0,0)}else{[Windows.Thickness]::new(0,4,0,0)}
   $age=if($script:status.observedAt){$now-[Math]::Floor([double]$script:status.observedAt/1000)}else{0}
   $dot='#9B86C1'
-  if(!$script:status){$script:ui.Status.Text='正在读取订阅额度…';$dot='#C5A96F'}
-  elseif(!$script:status.ok){$script:ui.Status.Text=$script:status.error;$dot='#C5A96F'}
+  if(!$script:status){$script:ui.Status.Text='正在讀取訂閱額度…';$dot='#C5A96F'}
+  elseif(!$script:status.ok){$script:ui.Status.Text=if($script:status.error){[string]$script:status.error}else{'暫無法讀取'};$dot='#C5A96F'}
   else{
     $at=[DateTimeOffset]::FromUnixTimeMilliseconds([long]$script:status.observedAt).ToLocalTime().ToString('HH:mm:ss')
-    if($script:status.error){$script:ui.Status.Text="刷新未成功 · 上次 $at";$dot='#C5A96F'}
-    elseif($age-gt 180){$mins=[Math]::Floor($age/60);$script:ui.Status.Text="$mins 分钟前的额度 · 点击 ↻ 刷新";$dot='#C5A96F'}
-    else{$script:ui.Status.Text="$at 更新 · 实时订阅额度"}
+    if($script:status.error){$script:ui.Status.Text="更新未成功 · 上次 $at";$dot='#C5A96F'}
+    elseif($age-gt 180){$mins=[Math]::Floor($age/60);$script:ui.Status.Text="$mins 分鐘前的額度 · 點擊 ↻ 更新";$dot='#C5A96F'}
+    elseif($isAgy){$script:ui.Status.Text="$at 更新 · Antigravity 額度"}
+    else{$script:ui.Status.Text="$at 更新 · 實時訂閱額度"}
   }
   $script:ui.LiveDot.Fill=[Windows.Media.BrushConverter]::new().ConvertFromString($dot)
   $script:ui.Status.ToolTip=$script:ui.Status.Text
-  $headerState=if(!$script:status){'正在读取'}elseif(!$script:status.ok){'暂无法读取'}elseif($script:status.error -or $age-gt 180){'上次剩余额度'}else{'剩余额度'}
-  $planTitle=([string]$script:status.planLabel).Trim()
-  $script:ui.Header.Text=$headerState
-  $script:ui.Header.ToolTip=if($script:status.planLabel){'当前套餐：'+$script:status.planLabel+' · 重置时间按本机时间显示'}else{'重置时间按本机时间显示'}
+  if($isAgy){
+    $rawGroup=([string]$script:status.groupName).Trim()
+    $headerGroup=if($rawGroup -eq 'Claude and GPT models'){'Claude & GPT'}elseif($rawGroup){$rawGroup}else{'Gemini Models'}
+    $headerState=if(!$script:status -or !$script:status.ok){'ANI · 暫無法讀取'}else{"ANI · $headerGroup"}
+    $script:ui.Header.Text=$headerState
+    $planPrefix=if($script:status.planLabel){'當前方案：'+$script:status.planLabel+' · '}else{''}
+    $descPart=if($script:status.description){"`n"+$script:status.description}else{''}
+    $script:ui.Header.ToolTip="${planPrefix}Antigravity · $($script:status.groupName) (點 ↻ 切換模型群組，點 ✦ 切換龍娘)$descPart"
+  }else{
+    $headerState=if(!$script:status){'正在讀取'}elseif(!$script:status.ok){'暫無法讀取'}elseif($script:status.error -or $age-gt 180){'上次剩餘額度'}else{'剩餘額度'}
+    $script:ui.Header.Text=$headerState
+    $script:ui.Header.ToolTip=if($script:status.planLabel){'當前方案：'+$script:status.planLabel+' · 重置時間按本機時間顯示'}else{'重置時間按本機時間顯示'}
+  }
   Update-BubbleTooltip
   if($script:widgetColors){Update-WidgetColorScene}
 }
 Set-Appearance;Set-BubbleState;Initialize-WidgetColors;Update-Quota
-if($CheckOnly){$hostWindow=[GptWidgetNative]::FindCodex();$foregroundWindow=[GptWidgetNative]::GetAncestor([GptWidgetNative]::GetForegroundWindow(),2);@{ok=$true;imageLoaded=$script:bitmap.PixelWidth-gt 0;characterId=$script:characterId;characterName=$script:activeCharacter.name;soundVolume=$script:soundVolume;sizing=@{character=$script:scale;bubble=$script:bubbleScale;display=$script:displayScale};autoQuotes=@{enabled=$script:autoQuoteEnabled;intervalSeconds=$script:autoQuoteIntervalSeconds};completion=(Get-CompletionNotificationStatus);placement=@{right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom};host=$hostWindow.ToInt64();hostTitle=[GptWidgetNative]::Title($hostWindow);foreground=$foregroundWindow.ToInt64();foregroundTitle=[GptWidgetNative]::Title($foregroundWindow);dataDir=$script:dataDir}|ConvertTo-Json;return}
+if($CheckOnly){$hostWindow=Get-TargetHostWindow;$foregroundWindow=[GptWidgetNative]::GetAncestor([GptWidgetNative]::GetForegroundWindow(),2);@{ok=$true;imageLoaded=$script:bitmap.PixelWidth-gt 0;characterId=$script:characterId;characterName=$script:activeCharacter.name;soundVolume=$script:soundVolume;sizing=@{character=$script:scale;bubble=$script:bubbleScale;display=$script:displayScale};autoQuotes=@{enabled=$script:autoQuoteEnabled;intervalSeconds=$script:autoQuoteIntervalSeconds};completion=(Get-CompletionNotificationStatus);placement=@{right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom};host=$hostWindow.ToInt64();hostTitle=[GptWidgetNative]::Title($hostWindow);foreground=$foregroundWindow.ToInt64();foregroundTitle=[GptWidgetNative]::Title($foregroundWindow);dataDir=$script:dataDir}|ConvertTo-Json;return}
 if($Preview){
   $script:collapsed=$false;Set-Appearance;Set-BubbleState;Apply-Scene
   $script:ui.Root.LayoutTransform=[Windows.Media.Transform]::Identity
@@ -722,7 +883,8 @@ if($Preview){
   $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($render))
   $stream=[IO.File]::Create((Join-Path $script:appDir 'preview.png'));try{$encoder.Save($stream)}finally{$stream.Dispose()};return
 }
-$mutexKey='Local\GPTNiangUsage_'+([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script:appDir))).Replace('/','_').Replace('+','-')
+$mutexSuffix=if($script:companionMode){'_Companion'}else{''}
+$mutexKey='Local\GPTNiangUsage_'+([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($script:appDir))).Replace('/','_').Replace('+','-')+$mutexSuffix
 $script:mutex=[Threading.Mutex]::new($false,$mutexKey);$script:mutexOwned=$false
 try{$script:mutexOwned=$script:mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$script:mutexOwned=$true}
 if(!$script:mutexOwned){Request-Refresh;$script:mutex.Dispose();return}
@@ -741,7 +903,7 @@ if([IO.File]::Exists($stopFlag)){
 Remove-Item -LiteralPath $stopFlag -ErrorAction SilentlyContinue
 $script:worker=$null
 $script:lastWorkerProbe=0;$script:lastWorkerStart=0;$script:runtimeClosed=$false
-$script:hostHandle=[GptWidgetNative]::FindCodex();$script:lastPresence=0;$script:lastHostProbe=0;$script:drag=$null
+$script:hostHandle=Get-TargetHostWindow;$script:lastPresence=0;$script:lastHostProbe=0;$script:drag=$null
 $script:lastForeground=[IntPtr](-1);$script:foregroundHost=[IntPtr]::Zero;$script:foregroundOwn=$false
 $script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero;$script:updating=$false
 $interop=New-Object Windows.Interop.WindowInteropHelper($script:window)
@@ -764,12 +926,25 @@ $script:messageHook=[Windows.Interop.HwndSourceHook]{param($hwnd,$msg,$w,$l,[ref
     $point=$script:ui.Root.PointFromScreen([Windows.Point]::new($x,$y))
     if(!(Test-WidgetHit $point)){$handled.Value=$true;return [IntPtr](-1)}
   }
+  if($msg-eq 0x0312){
+    $hkId=$w.ToInt32()
+    if($hkId-eq 9001){Switch-PartnerCharacter;$handled.Value=$true;return [IntPtr]::Zero}
+    if($hkId-eq 9002){Toggle-DualCompanionWindow;$handled.Value=$true;return [IntPtr]::Zero}
+  }
   if($msg-eq 0x21){$handled.Value=$true;return [IntPtr]3};return [IntPtr]::Zero
 }
 $source.AddHook($script:messageHook)
+if(!$script:companionMode -and ('AniNativeBridge' -as [type])){
+  # Register Alt+Q (MOD_ALT=1, VK_Q=0x51) to switch Dragon/Cat and Alt+W (VK_W=0x57) to toggle Dual Companion
+  try{[AniNativeBridge]::RegisterHotKey($script:widgetHandle,9001,1,0x51)|Out-Null;[AniNativeBridge]::RegisterHotKey($script:widgetHandle,9002,1,0x57)|Out-Null}catch{}
+}
 Initialize-WidgetUpdater
 Initialize-WidgetSettingsMenu
-$script:ui.Refresh.Add_Click({param($sender,$event)Request-Refresh;Restart-SceneTtl;$script:ui.Status.Text='正在刷新额度…';$event.Handled=$true})
+if($script:ui.SwitchPartner){
+  $script:ui.SwitchPartner.RenderTransform=[Windows.Media.Transform]::Identity
+  $script:ui.SwitchPartner.Add_Click({param($sender,$event)if(Get-Command Switch-PartnerCharacter -ErrorAction SilentlyContinue){Switch-PartnerCharacter};$event.Handled=$true})
+}
+$script:ui.Refresh.Add_Click({param($sender,$event)if($script:characterId -eq 'gemini-cat' -and (Get-Command Cycle-AgyModelView -ErrorAction SilentlyContinue)){$null=Cycle-AgyModelView -ForceRefresh}else{Request-Refresh;Restart-SceneTtl;$script:ui.Status.Text='正在更新額度…'};$event.Handled=$true})
 $script:ui.MenuButton.Add_Click({Open-WidgetMenu})
 $script:menuTimer=New-Object Windows.Threading.DispatcherTimer
 $script:menuTimer.Interval=[TimeSpan]::FromMilliseconds(180)
@@ -784,7 +959,11 @@ foreach($control in @($script:ui.Girl,$script:ui.MenuButton)){
 $script:context.Add_Closed({$script:menuTimer.Start()})
 foreach($control in @($script:ui.Bubble,$script:ui.Tail,$script:ui.TailNear)){$control.Add_MouseLeftButtonUp({param($sender,$event)Next-Bubble;$event.Handled=$true})}
 $pressDown={param($sender,$event)
-  Pause-CompletionNotification
+  if($script:completionPending -or $script:completionTemporary -or $script:bubbleMode-eq 'completion'){
+    Dismiss-CompletionNotification
+  } else {
+    Pause-CompletionNotification
+  }
   Reset-WidgetAutoQuoteSchedule
   $cursor=New-Object GptWidgetNative+Point;[GptWidgetNative]::GetCursorPos([ref]$cursor)|Out-Null
   $rect=New-Object GptWidgetNative+Rect;[GptWidgetNative]::GetWindowRect($script:widgetHandle,[ref]$rect)|Out-Null
@@ -868,7 +1047,8 @@ $script:ui.Girl.Add_LostMouseCapture({
   if($script:drag){Reset-WidgetAutoQuoteSchedule;$script:drag=$null;Animate-Press $false;Stop-WidgetAudio;Save-Settings;$script:hostEventTimer.Start()}
 })
 function Ensure-QuotaWorker([long]$now){
-  $updateFlag=Join-Path $script:dataDir 'update-installing.json'
+  $workerDir = if ($script:config -and $script:config.dataDir) { $script:config.dataDir } else { $script:dataDir }
+  $updateFlag=Join-Path $workerDir 'update-installing.json'
   if(Test-Path -LiteralPath $updateFlag){
     $update=Read-WidgetUpdateJson $updateFlag
     $installer=if($update.pid){Get-Process -Id ([int]$update.pid) -ErrorAction SilentlyContinue}else{$null}
@@ -880,8 +1060,8 @@ function Ensure-QuotaWorker([long]$now){
   $script:lastWorkerProbe=$now
   $healthy=$false
   try{
-    $health=Get-Content -LiteralPath (Join-Path $script:dataDir 'worker-status.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    $owner=Get-Content -LiteralPath (Join-Path $script:dataDir 'worker.lock') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $health=Get-Content -LiteralPath (Join-Path $workerDir 'worker-status.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $owner=Get-Content -LiteralPath (Join-Path $workerDir 'worker.lock') -Raw -Encoding UTF8 | ConvertFrom-Json
     if($health.token -and $health.token-eq $owner.token -and $health.pid-eq $owner.pid -and $now-[long]$health.at-ge 0 -and $now-[long]$health.at-lt 5000){
       $workerProcess=Get-Process -Id ([int]$health.pid) -ErrorAction Stop
       try{$healthy=$workerProcess.Path-eq $script:config.nodePath -and $workerProcess.StartTime.ToUniversalTime()-le [DateTimeOffset]::FromUnixTimeMilliseconds([long]$health.startedAt).UtcDateTime}
@@ -889,7 +1069,7 @@ function Ensure-QuotaWorker([long]$now){
       if($healthy -and $health.parentPid){$parentProcess=Get-Process -Id ([int]$health.parentPid) -ErrorAction Stop;$parentProcess.Dispose()}
     }
   }catch{$healthy=$false}
-  if($healthy){return}
+  if($healthy -or $script:companionMode){return}
   if($script:worker){
     try{
       if(!$script:worker.HasExited){
@@ -908,6 +1088,7 @@ function Ensure-QuotaWorker([long]$now){
 }
 function Stop-WidgetRuntime {
   if($script:runtimeClosed){return};$script:runtimeClosed=$true
+  try{if($script:companionProcess -and !$script:companionProcess.HasExited){$script:companionProcess.Kill()}}catch{}
   try{if($script:occlusionRecovery){$script:occlusionRecovery.Dispose()}}catch{}
   try{Stop-WidgetMusic}catch{}
   try{if($script:hostFollower){$script:hostFollower.Dispose()}}catch{}
@@ -945,15 +1126,23 @@ function Tick-Widget {
   $foreground=[GptWidgetNative]::GetAncestor([GptWidgetNative]::GetForegroundWindow(),2)
   if($foreground-ne $script:lastForeground -or ($script:hostHandle-ne [IntPtr]::Zero -and ![GptWidgetNative]::IsWindow($script:hostHandle))){
     $script:lastForeground=$foreground
-    $script:foregroundHost=[GptWidgetNative]::ForegroundHost($foreground)
     $script:foregroundOwn=[GptWidgetNative]::ProcessId($foreground)-eq $PID
+    if($script:autoSwitchByHost -and !$script:companionMode -and ('AniNativeBridge' -as [type])){
+      $detectedKind=[AniNativeBridge]::DetectHostKind($foreground)
+      if($detectedKind -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
+        try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
+      }elseif($detectedKind -eq 'codex' -and $script:characterId -ne 'gpt-dragon'){
+        try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
+      }
+    }
+    $script:foregroundHost=Get-TargetForegroundHost $foreground
     if($script:foregroundHost-ne [IntPtr]::Zero){$script:hostHandle=$script:foregroundHost;$script:lastPosition=$null}
     elseif($script:hostHandle-eq [IntPtr]::Zero -or ![GptWidgetNative]::IsWindow($script:hostHandle)){$script:hostHandle=[IntPtr]::Zero;$script:lastHostProbe=0;$script:lastPosition=$null}
   }
-  if($script:hostHandle-eq [IntPtr]::Zero -and $now-$script:lastHostProbe-gt 1000){$script:hostHandle=[GptWidgetNative]::FindCodex();$script:lastHostProbe=$now}
+  if($script:hostHandle-eq [IntPtr]::Zero -and $now-$script:lastHostProbe-gt 1000){$script:hostHandle=Get-TargetHostWindow;$script:lastHostProbe=$now}
   $hostVisible=$script:hostHandle-ne [IntPtr]::Zero -and [GptWidgetZOrderNative]::VisibleSurface($script:hostHandle) -and ![GptWidgetNative]::IsIconic($script:hostHandle)
   $hostReady=Test-WidgetHostReady $script:hostReadiness $script:hostHandle $now
-  if(!$script:followHost -and !$script:hostReadiness.desktopStarted -and ($script:hostHandle-eq [IntPtr]::Zero -or ($hostVisible -and $hostReady))){$script:hostReadiness.desktopStarted=$true}
+  if(!$script:followHost){$script:hostReadiness.desktopStarted=$true}
   $visible=if($script:followHost){$hostVisible -and $hostReady}else{$script:hostReadiness.desktopStarted}
   $placementFrame=if($visible){Get-WidgetPlacementFrame}else{$null}
   $placementDpi=if($visible){Get-WidgetPlacementDpi}else{1}
@@ -963,6 +1152,7 @@ function Tick-Widget {
       $script:attachedHost=$script:hostHandle;$script:lastPosition=$null
     }
     $showWidget=!$script:window.IsVisible
+    if($showWidget){$script:window.Show();$script:window.UpdateLayout()}
     if(!$script:drag){
       $frame=$placementFrame;$dpi=$placementDpi
       if($dpi-le 0){$dpi=1}
@@ -1026,7 +1216,7 @@ $script:winEventCallback=[GptWidgetNative+WinEventProc]{param($hook,$ev,$hwnd,$o
   if($hwnd-eq $script:hostHandle -and $objectId-eq 0 -and $childId-eq 0){
     if($ev-eq 16){$script:context.IsOpen=$false}
   }
-  if($ev-eq 3 -or ($objectId-eq 0 -and $childId-eq 0 -and ($hwnd-eq $script:hostHandle -or ($script:hostHandle-eq [IntPtr]::Zero -and [GptWidgetNative]::IsCodex($hwnd))))){
+  if($ev-eq 3 -or ($objectId-eq 0 -and $childId-eq 0 -and ($hwnd-eq $script:hostHandle -or ($script:hostHandle-eq [IntPtr]::Zero -and ([GptWidgetNative]::IsCodex($hwnd) -or [GptWidgetNative]::IsAntigravity($hwnd)))))){
     # Native movement is immediate. Only lifecycle, DPI/resize and popup layout
     # need the slower PowerShell update.
     if(!$script:hostEventTimer.IsEnabled){$script:hostEventTimer.Start()}

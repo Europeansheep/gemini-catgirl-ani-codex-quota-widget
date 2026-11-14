@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource)
+﻿param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource)
 $ErrorActionPreference='Stop'
 if(!$WidgetSource){$WidgetSource=Join-Path (Split-Path $TestRoot -Parent) 'widget.ps1'}
 . (Join-Path (Split-Path $WidgetSource -Parent) 'runtime\quotes.ps1')

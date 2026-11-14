@@ -1,4 +1,4 @@
-param([switch]$CheckOnly,[string]$UpdateToken)
+﻿param([switch]$CheckOnly,[string]$UpdateToken)
 $ErrorActionPreference='Stop'
 $appDir=$PSScriptRoot
 . (Join-Path $appDir 'runtime\supervisor-task.ps1')
@@ -17,11 +17,13 @@ try {
   Install-WidgetUpdateAgent $appDir $config.dataDir
   Write-WidgetSupervisorJson (Join-Path $appDir 'installation.json') $config
   Write-WidgetSupervisorJson (Join-Path $appDir '.mcp.json') @{mcpServers=@{'gpt-niang-usage'=@{command=$config.nodePath;args=@((Join-Path $appDir 'runtime\mcp.mjs'))}}}
-  & $config.codexPath plugin marketplace add $config.marketplaceRoot --json
-  if($LASTEXITCODE-ne 0){throw 'Codex rejected the local marketplace.'}
-  & $config.codexPath plugin add 'gpt-niang-usage@gpt-niang-local' --json
-  if($LASTEXITCODE-ne 0){throw 'Codex rejected the GPT Niang plugin.'}
-  Assert-WidgetPluginRegistration $config.codexPath $config.version
+  if(Test-Path -LiteralPath (Join-Path $config.marketplaceRoot '.agents\plugins\marketplace.json')){
+    & $config.codexPath plugin marketplace add $config.marketplaceRoot --json
+    if($LASTEXITCODE-ne 0){throw 'Codex rejected the local marketplace.'}
+    & $config.codexPath plugin add 'gpt-niang-usage@gpt-niang-local' --json
+    if($LASTEXITCODE-ne 0){throw 'Codex rejected the GPT Niang plugin.'}
+    Assert-WidgetPluginRegistration $config.codexPath $config.version
+  }
   $link=(New-Object -ComObject WScript.Shell).CreateShortcut($config.startupShortcut)
   $link.TargetPath=Join-Path $env:WINDIR 'System32\wscript.exe'
   $link.Arguments='"'+(Join-Path $config.updateAgent 'agent-launch.vbs')+'"'

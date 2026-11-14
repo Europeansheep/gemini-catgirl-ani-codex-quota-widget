@@ -1,6 +1,7 @@
 {
   "version": 1,
   "characters": [
-    { "id": "gpt-dragon", "name": "龙娘1", "file": "gpt-dragon-niang-bust.png" }
+    { "id": "gpt-dragon", "name": "龍娘 (Codex)", "file": "gpt-dragon-niang-bust.png" },
+    { "id": "gemini-cat", "name": "貓娘 (Gemini)", "file": "gemini-cat-niang-bust.png" }
   ]
 }
