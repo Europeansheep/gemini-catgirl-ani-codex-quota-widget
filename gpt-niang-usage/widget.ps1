@@ -217,7 +217,7 @@ function Write-WidgetJson($file,$value){
   $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($value|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
   if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,($file+'.bak'),$true)}else{[IO.File]::Move($temp,$file)}
 }
-function Save-Settings {Write-WidgetJson $settingsFile @{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;bubbleScale=$script:bubbleScale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop;characterId=$script:characterId;autoQuoteEnabled=$script:autoQuoteEnabled;autoQuoteIntervalSeconds=$script:autoQuoteIntervalSeconds;taskCompletionBubble=$script:completionNotificationsEnabled;autoSwitchByHost=$script:autoSwitchByHost;alertPinEnabled=$script:alertPinEnabled;alertLeft=$script:alertLeft;alertTop=$script:alertTop;agyQuotaOrder=$script:agyQuotaOrder}}
+function Save-Settings {Write-WidgetJson $settingsFile @{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;bubbleScale=$script:bubbleScale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop;characterId=$script:characterId;autoQuoteEnabled=$script:autoQuoteEnabled;autoQuoteIntervalSeconds=$script:autoQuoteIntervalSeconds;taskCompletionBubble=$script:completionNotificationsEnabled;autoSwitchByHost=$script:autoSwitchByHost;alertPinEnabled=$script:alertPinEnabled;alertLeft=$script:alertLeft;alertTop=$script:alertTop}}
 function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
   if($script:widgetMusic -and $script:widgetMusic.Enabled){Stop-WidgetMusic}
   $character=Get-WidgetCharacter $script:appDir $script:dataDir $Id
@@ -397,6 +397,9 @@ function Set-WidgetPixelSize([double]$dpi){
   $pixels=$script:designWidth*$script:displayScale*$dpi
   $pixelHeight=$script:designHeight*$script:displayScale*$dpi
   $source=[Windows.PresentationSource]::FromVisual($script:window)
+  if(!$source -and $script:widgetHandle -and $script:widgetHandle-ne [IntPtr]::Zero){
+    $source=[Windows.Interop.HwndSource]::FromHwnd($script:widgetHandle)
+  }
   $sx=1.0;$sy=1.0
   if($source -and $source.CompositionTarget){
     $matrix=$source.CompositionTarget.TransformToDevice;$sx=$matrix.M11;$sy=$matrix.M22
@@ -515,6 +518,16 @@ function Update-BubbleTooltip {
         }
       }
       $nowSec=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+      $shown=@((Get-QuotaRows)|ForEach-Object{$_.window})
+      foreach($q in @($script:status.windows|Where-Object{$null-ne $_ -and $_ -notin $shown})){
+        $label=Get-QuotaWindowLabel $q '配額'
+        $hasReset=$null-ne $q.resetsAt -and [double]$q.resetsAt-gt 0
+        $expired=$hasReset -and [double]$q.resetsAt-le $nowSec
+        $used=([double]$q.used).ToString('0.#')
+        $left=([double]$q.remaining).ToString('0.#')
+        $detail=if($hasReset){'本機時間 '+[DateTimeOffset]::FromUnixTimeSeconds([long]$q.resetsAt).ToLocalTime().ToString('yyyy-MM-dd HH:mm zzz')+' 重置 · '+(Reset-Label ([double]$q.resetsAt-$nowSec))}else{'未提供重置時間'}
+        if($expired){$parts+="$label：上次 $used%（剩餘 —），$detail"}else{$parts+="$label：已用 $used%（剩餘 $left%），$detail"}
+      }
       foreach($grp in @($script:status.allGroups | Where-Object { $null -ne $_ -and [string]$_.displayName -ne [string]$script:status.groupName })){
         $winSummary=(@($grp.windows) | ForEach-Object {
           $wLabel=if($_.minutes -eq 300){'5h'}elseif($_.minutes -eq 10080){'每週'}elseif($_.label){[string]$_.label}else{'配額'}
@@ -625,7 +638,11 @@ function Show-Quota {
     Update-Quota
   }
   Open-WidgetBubble 'quota'
-  if($wasCollapsed){Request-Refresh}
+  if($wasCollapsed){
+    if($script:characterId -eq 'gemini-cat'){
+      if(Get-Command Request-AntigravityQuotaRefresh -ErrorAction SilentlyContinue){$null=Request-AntigravityQuotaRefresh}
+    }else{Request-Refresh}
+  }
 }
 function Show-Quote {Open-WidgetBubble 'quote'}
 function Open-WidgetBubble([ValidateSet('quota','quote','completion')][string]$Mode) {
@@ -908,6 +925,7 @@ $script:lastForeground=[IntPtr](-1);$script:foregroundHost=[IntPtr]::Zero;$scrip
 $script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero;$script:updating=$false
 $interop=New-Object Windows.Interop.WindowInteropHelper($script:window)
 $script:widgetHandle=$interop.EnsureHandle()
+Set-Appearance
 $script:occlusionRecovery=[GptWidgetOcclusionRecovery]::new($script:widgetHandle)
 $script:hostFollower=[GptWidgetHostFollower]::new($script:widgetHandle)
 $script:hostFollower.LayoutRequested=[Action]{if(!$script:hostEventTimer.IsEnabled){$script:hostEventTimer.Start()}}
@@ -1190,7 +1208,12 @@ function Tick-Widget {
       if(!$script:occlusionRecovery.OwnedCloak){$layer=Set-WidgetAboveHost $script:widgetHandle $script:hostHandle $musicLight}
     }
     else{Set-WidgetDesktopLayer $script:widgetHandle $script:desktopTopmost}
-    if($showWidget){Reset-WidgetAutoQuoteSchedule $now;$script:window.Show();$script:lastPosition=$null;Request-Refresh}
+    if($showWidget){
+      Reset-WidgetAutoQuoteSchedule $now;$script:window.Show();$script:lastPosition=$null
+      if($script:characterId -eq 'gemini-cat'){
+        if(Get-Command Request-AntigravityQuotaRefresh -ErrorAction SilentlyContinue){$null=Request-AntigravityQuotaRefresh}
+      }else{Request-Refresh}
+    }
   }elseif($script:window.IsVisible){
     Reset-WidgetAutoQuoteSchedule $now
     $script:hostFollower.Suspend()

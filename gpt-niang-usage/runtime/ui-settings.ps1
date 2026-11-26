@@ -118,14 +118,8 @@ function Initialize-WidgetSettingsMenu {
   $script:settingsMenuUi.Quote=Add-SettingsAction '換一句臺詞' {Show-Quote} -ReturnItem
   Add-SettingsDivider
   Add-SettingsAction '✦ 切換龍娘 / 貓娘 (Alt+Q)' {Switch-PartnerCharacter}
-  $script:settingsMenuUi.DualCompanion=Add-SettingsAction '✦ 雙開模式：同時召喚兩隻 (Alt+W)' {Toggle-DualCompanionWindow} -ReturnItem
+  $script:settingsMenuUi.DualCompanion=Add-SettingsAction '✦ 雙開模式：同時召喚兩隻 (Alt+W)' {if(Get-Command Toggle-DualCompanionWindow -ErrorAction SilentlyContinue){Toggle-DualCompanionWindow};Update-WidgetSettingsMenu} -Checkable -ReturnItem
   $script:settingsMenuUi.AutoSwitchHost=Add-SettingsAction '自動依前景視窗變身 (Codex ⇄ ANI)' {param($sender,$event)$script:autoSwitchByHost=[bool]$sender.IsChecked;Save-Settings} -Checkable -ReturnItem
-  $script:settingsMenuUi.AgyOrder=Add-SettingsSubmenu '✦ 貓娘額度排序' {
-    $script:settingsMenuUi.AgyOrderArgon=Add-SettingsAction 'Gemini 4 (Argon) 優先' {if(Get-Command Set-AgyQuotaOrder -ErrorAction SilentlyContinue){Set-AgyQuotaOrder 'argon-first'}else{$script:agyQuotaOrder='argon-first';Save-Settings};Update-WidgetSettingsMenu} -Description 'Argon 獨立池 → Gemini 標準 → Claude & GPT' -Checkable -ReturnItem
-    $script:settingsMenuUi.AgyOrderArgon.Uid='radio'
-    $script:settingsMenuUi.AgyOrderGemini=Add-SettingsAction 'Gemini 標準優先' {if(Get-Command Set-AgyQuotaOrder -ErrorAction SilentlyContinue){Set-AgyQuotaOrder 'gemini-first'}else{$script:agyQuotaOrder='gemini-first';Save-Settings};Update-WidgetSettingsMenu} -Description 'Gemini 標準 → Argon 獨立池 → Claude & GPT' -Checkable -ReturnItem
-    $script:settingsMenuUi.AgyOrderGemini.Uid='radio'
-  } -ReturnItem
   $script:settingsMenuUi.Character=Add-SettingsAction '更換形象' {Open-WidgetCharacterGallery} -ReturnItem
   $script:settingsMenuUi.Character.ToolTip='選擇形象或添加電腦上的圖片'
   $script:settingsMenuUi.Appearance=Add-SettingsSubmenu '外觀設定' {
@@ -216,7 +210,7 @@ function Initialize-WidgetSettingsMenu {
   $script:settingsMenuUi.Completion.ToolTip='回答結束後在當前位置提醒；背景時臨時置頂，顯示後恢復'
   Add-SettingsDivider
   $script:settingsMenuUi.Display=Add-SettingsSubmenu '顯示與位置' {
-  $script:settingsMenuUi.Follow=Add-SettingsAction '僅在 Codex 視窗內' {Set-WidgetFollowHost $true;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
+  $script:settingsMenuUi.Follow=Add-SettingsAction '僅在宿主視窗內' {Set-WidgetFollowHost $true;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
   $script:settingsMenuUi.Follow.Uid='radio'
   $script:settingsMenuUi.Desktop=Add-SettingsAction '整個桌面自由拖動' {Set-WidgetFollowHost $false;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
   $script:settingsMenuUi.Desktop.Uid='radio'
@@ -281,10 +275,12 @@ function Update-WidgetSettingsMenu{
     Update-WidgetUpdateMenu
     $script:settingsMenuUi.MusicEnabled.IsChecked=Test-WidgetMusicActive
     $script:settingsMenuUi.Completion.IsChecked=$script:completionNotificationsEnabled
+    if($script:settingsMenuUi.DualCompanion){
+      $dualActive=if(Get-Command Test-DualCompanionRunning -ErrorAction SilentlyContinue){[bool](Test-DualCompanionRunning)}else{[bool]($script:companionMode -or ($script:companionProcess -and !$script:companionProcess.HasExited))}
+      $script:settingsMenuUi.DualCompanion.IsChecked=$dualActive
+      $script:settingsMenuUi.DualCompanion.ToolTip=if($dualActive){'已開啟雙開副視窗；再次點擊或按 Alt+W 可關閉'}else{'同時召喚龍娘與貓娘（Alt+W）'}
+    }
     if($script:settingsMenuUi.AutoSwitchHost){$script:settingsMenuUi.AutoSwitchHost.IsChecked=[bool]$script:autoSwitchByHost}
-    $orderMode=if($script:agyQuotaOrder -eq 'gemini-first'){'gemini-first'}else{'argon-first'}
-    if($script:settingsMenuUi.AgyOrderArgon){$script:settingsMenuUi.AgyOrderArgon.IsChecked=($orderMode -eq 'argon-first')}
-    if($script:settingsMenuUi.AgyOrderGemini){$script:settingsMenuUi.AgyOrderGemini.IsChecked=($orderMode -eq 'gemini-first')}
     if($script:settingsMenuUi.AlertPin){$script:settingsMenuUi.AlertPin.IsChecked=[bool]$script:alertPinEnabled}
     $script:settingsMenuUi.AutoQuoteEnabled.IsChecked=$script:autoQuoteEnabled
     foreach($choice in $script:settingsMenuUi.AutoQuoteIntervals){$choice.IsChecked=[int]$choice.Tag-eq $script:autoQuoteIntervalSeconds}

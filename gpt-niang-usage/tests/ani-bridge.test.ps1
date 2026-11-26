@@ -304,9 +304,9 @@ try {
         )
       },
       @{
-        id = 'gemini-4-argon'
-        displayName = 'Gemini 4 Argon'
-        description = 'Argon separate weekly quota'
+        id = 'claude-and-gpt-models'
+        displayName = 'Claude and GPT models'
+        description = 'Claude Opus, Claude Sonnet, GPT-OSS'
         windows = @(
           @{ id = 'week'; label = '每週'; minutes = 10080; remaining = 0; used = 100; resetsAt = $nowSec + 172800 }
         )
@@ -327,12 +327,15 @@ try {
     Assert-True ($script:agyQuotaInitialRequested -and !$missing.ok) 'First read returns before quota is available'
   }
   $script:config = @{ dataDir = $script:dataDir; nodePath = $null }
-  function Request-AntigravityQuotaRefresh { param([switch]$Force, [switch]$Sync) return $false }
+  $script:agyRefreshCalls = 0
+  function Request-AntigravityQuotaRefresh { param([switch]$Force, [switch]$Sync) $script:agyRefreshCalls++; return $false }
 
-  # 6a: Dual-window Gemini Models
-  Reset-BridgeTestState
+  # 6a: Legacy settings with agyQuotaOrder ignored cleanly + Dual-window Gemini Models
+  Initialize-AniBridgeState ([pscustomobject]@{ autoSwitchByHost = $true; agyQuotaOrder = 'argon-first' })
+  Initialize-CompletionNotificationState @{ taskCompletionBubble = $true }
+  Assert-Equal ((Get-DefaultAgyQuotaGroupNames) -join ',') 'Gemini Models,Claude and GPT models' 'Default groups omit removed Argon pool'
+  Assert-True (!(Get-Command Set-AgyQuotaOrder -ErrorAction SilentlyContinue)) 'Obsolete Set-AgyQuotaOrder command removed'
   $script:characterId = 'gemini-cat'
-  $script:agyQuotaOrder = 'gemini-first'
   $script:agyQuotaGroupIndex = 0
   Update-Quota
   Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' '6a Header reflects Gemini Models'
@@ -342,7 +345,7 @@ try {
   Assert-Equal $script:ui.WeekLeft.Text '96.9%' '6a Real weekly percentage'
   Assert-True ([Math]::Abs($script:ui.ShortBar.Width - (184 * 93.7 / 100.0)) -lt 0.5) '6a Proportional ShortBar width'
   Assert-True ($script:bubbleTooltipText.Text.Contains('近期對話統計（非額度）')) '6a Tooltip marks activity stats as non-quota'
-  Assert-True ($script:bubbleTooltipText.Text.Contains('Gemini 4 Argon：每週 0%')) '6a Tooltip includes other Antigravity groups'
+  Assert-True ($script:bubbleTooltipText.Text.Contains('Claude and GPT models：每週 0%')) '6a Tooltip includes other Antigravity groups'
 
   $stale = $mockAgy.Clone()
   $stale.queryOk = $false; $stale.error = 'offline'
@@ -371,10 +374,10 @@ try {
   [IO.File]::WriteAllText($mockAgyPath, ($mockAgy | ConvertTo-Json -Depth 8))
   $script:agyQuotaCache = $null
 
-  # 6b + 6c (0% bar width = 0, single window Argon collapses ShortRow without fabricating 5h)
+  # 6b + 6c (0% bar width = 0, single window group collapses ShortRow without fabricating 5h)
   $script:agyQuotaGroupIndex = 1
   Update-Quota
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' '6b Header reflects Gemini 4 Argon'
+  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' '6b Header reflects Claude & GPT'
   Assert-Equal $script:ui.ShortRow.Visibility ([Windows.Visibility]::Collapsed) '6b Single-window collapses ShortRow'
   Assert-Equal $script:ui.WeekRow.Visibility ([Windows.Visibility]::Visible) '6b WeekRow visible'
   Assert-Equal $script:ui.WeekLeft.Text '0%' '6c Zero percent displayed cleanly'
@@ -412,7 +415,8 @@ try {
   Assert-Equal $script:ui.ShortLeft.Text '—' '6e Codex missing status resets to dash rather than keeping Antigravity %'
   Assert-True (-not $script:bubbleTooltipText.Text.Contains('Antigravity')) '6e Tooltip cleanly cleared on provider switch'
 
-  # 6f: Expired window in other Antigravity groups marks 待重置 + custom unknown window preserves label
+  # 6f/6g: Fixed order (Gemini Models -> Claude and GPT models -> extra), 3+ windows in same group shown in tooltip,
+  # expired window in other groups marked 待重置, custom unknown window preserves label
   $script:characterId = 'gemini-cat'
   $expAgy = @{
     provider = 'antigravity'
@@ -425,11 +429,12 @@ try {
     planLabel = 'Pro'
     groups = @(
       @{
-        id = 'gemini-4-argon'
-        displayName = 'Gemini 4 Argon'
-        description = 'Argon separate weekly quota'
+        id = 'claude-and-gpt-models'
+        displayName = 'Claude and GPT models'
+        description = 'Claude and GPT models'
         windows = @(
-          @{ id = 'week'; label = '每週'; minutes = 10080; remaining = 80; used = 20; resetsAt = $nowSec + 86400 }
+          @{ id = '5h'; label = '5 小時'; minutes = 300; remaining = 55; used = 45; resetsAt = $nowSec - 120 },
+          @{ id = 'custom'; label = 'Custom Cycle'; minutes = $null; remaining = 60; used = 40; resetsAt = $nowSec + 3600 }
         )
       },
       @{
@@ -437,31 +442,27 @@ try {
         displayName = 'Gemini Models'
         description = 'Gemini Models'
         windows = @(
-          @{ id = '5h'; label = '5 小時'; minutes = 300; remaining = 55; used = 45; resetsAt = $nowSec - 120 },
-          @{ id = 'custom'; label = 'Custom Cycle'; minutes = $null; remaining = 60; used = 40; resetsAt = $nowSec + 3600 }
-        )
-      },
-      @{
-        id = 'claude-and-gpt-models'
-        displayName = 'Claude and GPT models'
-        description = 'Claude and GPT models'
-        windows = @(
-          @{ id = '5h'; label = '5 小時'; minutes = 300; remaining = 90; used = 10; resetsAt = $nowSec + 1800 }
+          @{ id = '5h'; label = '5 小時'; minutes = 300; remaining = 90; used = 10; resetsAt = $nowSec + 1800 },
+          @{ id = 'daily'; label = '每日'; minutes = 1440; remaining = 72.5; used = 27.5; resetsAt = $nowSec + 28800 },
+          @{ id = 'week'; label = '每週'; minutes = 10080; remaining = 80; used = 20; resetsAt = $nowSec + 86400 },
+          @{ id = 'extra-exp'; label = '額外視窗'; minutes = $null; remaining = 35; used = 65; resetsAt = $nowSec - 60 }
         )
       }
     )
   }
   [IO.File]::WriteAllText($mockAgyPath, ($expAgy | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-  $script:agyQuotaCache = $null; $script:agyQuotaFileStamp = 0; $script:agyQuotaOrder = 'argon-first'; $script:agyQuotaGroupIndex = 0
+  $script:agyQuotaCache = $null; $script:agyQuotaFileStamp = 0; $script:agyQuotaGroupIndex = 0
   Update-Quota
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' '6f argon-first puts Argon at index 0'
+  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' '6f Fixed order puts Gemini Models at index 0 regardless of raw order'
+  Assert-True ($script:bubbleTooltipText.Text.Contains('每日：已用 27.5%（剩餘 72.5%）')) '6f 3rd window in same Antigravity group included in tooltip'
+  Assert-True ($script:bubbleTooltipText.Text.Contains('額外視窗：上次 65%（剩餘 —）')) '6f Expired 4th window in same Antigravity group flagged in tooltip'
   Assert-True ($script:bubbleTooltipText.Text.Contains('5h 上次 45%（待重置）')) '6f Expired window in other group flagged as awaiting reset'
   Assert-True ($script:bubbleTooltipText.Text.Contains('Custom Cycle 60%')) '6g Unknown window preserves custom label in tooltip'
   $script:agyQuotaGroupIndex = 1
   Update-Quota
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' '6g Second group under argon-first is Gemini Models'
+  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' '6g Second group under fixed order is Claude & GPT'
   Assert-Equal $script:ui.WeekLabel.Text 'Custom Cycle' '6g Unknown window preserves custom label in UI row without weekly mislabel'
-  Write-Output 'PASS: Case 6 (real quota, single-window collapse, 0% bar=0, failure state, provider isolation, expired tooltip & custom window)'
+  Write-Output 'PASS: Case 6 (real quota, 3rd+ window tooltip, single-window collapse, 0% bar=0, failure state, provider isolation, expired tooltip & custom window)'
 
   # ------------------------------------------------------------------
   # Case 7: Built-in dragon name override from assets\characters.json
@@ -474,10 +475,11 @@ try {
   Write-Output 'PASS: Case 7 (character catalog display names)'
 
   # ------------------------------------------------------------------
-  # Case 8: Quota priority order (argon-first vs gemini-first) + Catgirl
-  # click infinite loop & bubble click collapse/reset behavior
+  # Case 8: Fixed 2-group order (Gemini Models -> Claude & GPT),
+  # Show-Quota refresh routing (UI-2), Catgirl click infinite loop &
+  # bubble click collapse/reset behavior
   # ------------------------------------------------------------------
-  foreach ($fnName in @('Show-Quota', 'Show-Quote', 'Open-WidgetBubble', 'Switch-Scene', 'Hide-Quota', 'Next-Bubble', 'Click-Character')) {
+  foreach ($fnName in @('Show-Quota', 'Show-Quote', 'Open-WidgetBubble', 'Switch-Scene', 'Hide-Quota', 'Next-Bubble', 'Click-Character', 'Set-WidgetPixelSize')) {
     $def = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName }, $true)
     . ([ScriptBlock]::Create($def.Extent.Text))
   }
@@ -492,7 +494,8 @@ try {
   function Animate-Value($el, $prop, $val, $ms = 0, $delay = 0) {}
   function Set-BubbleState {}
   function Restart-SceneTtl([int]$ExtraMs = 0) { $script:ttlRestarts++ }
-  function Request-Refresh {}
+  $script:codexRefreshCalls = 0
+  function Request-Refresh { $script:codexRefreshCalls++ }
   function Save-Settings { $script:settingsSaves++ }
 
   $script:agyQuotaCache = $null; $script:agyQuotaFileStamp = 0
@@ -501,77 +504,84 @@ try {
   $script:collapsed = $true
   $script:ttlRestarts = 0
   $script:settingsSaves = 0
+  $script:codexRefreshCalls = 0
+  $script:agyRefreshCalls = 0
 
-  # Test Argon-First order: Argon -> Gemini Models -> Claude & GPT -> Quote -> Argon (never collapses on body click)
-  Set-AgyQuotaOrder 'argon-first'
-  Assert-Equal $script:agyQuotaOrder 'argon-first' 'Case 8 order set to argon-first'
-
-  # Open from collapsed -> auto-reset to Priority 1 (Gemini 4 Argon)
-  $script:agyQuotaGroupIndex = 2
+  # Open from collapsed -> auto-reset to Priority 1 (Gemini Models) and trigger Antigravity refresh (not Codex refresh.flag)
+  $script:agyQuotaGroupIndex = 1
   Click-Character
   Assert-Equal $script:collapsed $false 'Case 8 opening from collapsed expands bubble'
   Assert-Equal $script:bubbleMode 'quota' 'Case 8 opens in quota mode'
   Assert-Equal $script:agyQuotaGroupIndex 0 'Case 8 opening from collapsed resets to group index 0'
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' 'Case 8 first group under argon-first is Gemini 4 Argon'
+  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 first group is Gemini Models'
+  Assert-Equal $script:codexRefreshCalls 0 'Case 8 catgirl Show-Quota must not trigger Codex Request-Refresh'
+  Assert-True ($script:agyRefreshCalls -ge 1) 'Case 8 catgirl Show-Quota triggers Request-AntigravityQuotaRefresh'
 
-  # Click catgirl body -> Group 2 (Gemini Models)
+  # Click catgirl body -> Group 2 (Claude & GPT)
   Click-Character
   Assert-Equal $script:collapsed $false 'Case 8 remains open on group 2'
   Assert-Equal $script:bubbleMode 'quota' 'Case 8 stays in quota mode for group 2'
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 second click moves to Gemini Models'
-
-  # Click catgirl body -> Group 3 (Claude & GPT)
-  Click-Character
-  Assert-Equal $script:collapsed $false 'Case 8 remains open on group 3'
-  Assert-Equal $script:bubbleMode 'quota' 'Case 8 stays in quota mode for group 3'
-  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' 'Case 8 third click moves to Claude & GPT'
+  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' 'Case 8 second click moves to Claude & GPT'
 
   # Click catgirl body -> 1 random quote (does NOT collapse)
   Click-Character
-  Assert-Equal $script:collapsed $false 'Case 8 fourth click switches to quote without collapsing'
-  Assert-Equal $script:bubbleMode 'quote' 'Case 8 fourth click enters quote mode'
+  Assert-Equal $script:collapsed $false 'Case 8 third click switches to quote without collapsing'
+  Assert-Equal $script:bubbleMode 'quote' 'Case 8 third click enters quote mode'
 
   # Click catgirl body -> loops infinitely back to Group 1 (does NOT collapse)
   Click-Character
-  Assert-Equal $script:collapsed $false 'Case 8 fifth click stays open and loops back to Group 1'
-  Assert-Equal $script:bubbleMode 'quota' 'Case 8 fifth click returns to quota mode'
-  Assert-Equal $script:agyQuotaGroupIndex 0 'Case 8 fifth click resets index to 0'
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' 'Case 8 fifth click shows Gemini 4 Argon again'
+  Assert-Equal $script:collapsed $false 'Case 8 fourth click stays open and loops back to Group 1'
+  Assert-Equal $script:bubbleMode 'quota' 'Case 8 fourth click returns to quota mode'
+  Assert-Equal $script:agyQuotaGroupIndex 0 'Case 8 fourth click resets index to 0'
+  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 fourth click shows Gemini Models again'
 
   # Click bubble while on Group 2 -> quote -> click bubble -> collapsed!
   Click-Character # Move to Group 2
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 moved to group 2 before bubble click'
+  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' 'Case 8 moved to group 2 before bubble click'
   Next-Bubble
   Assert-Equal $script:collapsed $false 'Case 8 bubble click 1 moves to quote'
   Assert-Equal $script:bubbleMode 'quote' 'Case 8 bubble click 1 enters quote mode'
   Next-Bubble
   Assert-Equal $script:collapsed $true 'Case 8 bubble click 2 triggers collapse'
 
-  # Re-open from collapsed via catgirl click -> resets back to index 0 (Gemini 4 Argon)
+  # Re-open from collapsed via catgirl click -> resets back to index 0 (Gemini Models)
   Click-Character
   Assert-Equal $script:collapsed $false 'Case 8 reopen from collapsed succeeds'
   Assert-Equal $script:agyQuotaGroupIndex 0 'Case 8 reopen from collapsed resets index to 0'
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' 'Case 8 reopen shows Priority 1'
+  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 reopen shows Priority 1'
 
-  # Switch to Gemini Standard Priority ('gemini-first'): Gemini Models -> Gemini 4 Argon -> Claude & GPT
-  Set-AgyQuotaOrder 'gemini-first'
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' 'Case 8 gemini-first puts Gemini Models at Priority 1'
-  Click-Character
-  Assert-Equal $script:ui.Header.Text 'ANI · Gemini 4 Argon' 'Case 8 gemini-first puts Gemini 4 Argon at Priority 2'
-  Click-Character
-  Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' 'Case 8 gemini-first puts Claude & GPT at Priority 3'
-  Write-Output 'PASS: Case 8 (priority order selector, open-reset, body click infinite loop & bubble collapse)'
+  # Codex character opening from collapsed still uses Request-Refresh (not Antigravity refresh)
+  $script:collapsed = $true
+  $script:characterId = 'gpt-dragon'
+  $script:codexRefreshCalls = 0
+  $script:agyRefreshCalls = 0
+  Show-Quota
+  Assert-Equal $script:codexRefreshCalls 1 'Case 8 Codex Show-Quota calls Request-Refresh'
+  Assert-Equal $script:agyRefreshCalls 0 'Case 8 Codex Show-Quota does not call Antigravity refresh'
+  Write-Output 'PASS: Case 8 (fixed 2-group order, refresh routing, open-reset, body click infinite loop & bubble collapse)'
 
-  foreach ($order in @('argon-first','gemini-first')) {
-    $groups = @(Get-OrderedAgyGroups @($expAgy.groups[2], $expAgy.groups[1]) $order)
-    Assert-Equal ($groups.displayName -join ',') 'Gemini Models,Claude and GPT models' 'Two groups retain their order'
-  }
+  # Ordering stability: Gemini Models -> Claude & GPT -> any additional groups
+  $extraGroup = @{ id = 'extra-pool'; displayName = 'Future Pool'; windows = @() }
+  $ordered = @(Get-OrderedAgyGroups @($extraGroup, $expAgy.groups[0], $expAgy.groups[1]))
+  Assert-Equal ($ordered.displayName -join ',') 'Gemini Models,Claude and GPT models,Future Pool' 'Fixed ordering places Gemini Models then Claude & GPT then extras'
   foreach ($status in @($null, @{ ok = $false; allGroups = $expAgy.groups }, @{ ok = $true; allGroups = @() })) {
     $script:status = $status
     $script:bubbleMode = 'quota'; $script:agyQuotaGroupIndex = 0
     Invoke-CatgirlCharacterTap
     Assert-Equal $script:bubbleMode 'quote' 'Empty or unavailable quota immediately advances to quote'
   }
+
+  # Test-DualCompanionRunning reflects active/exited companion process
+  $script:companionMode = $false
+  $script:companionProcess = $null
+  Assert-Equal (Test-DualCompanionRunning) $false 'Dual companion false when no process or runtime.json'
+  $fakeCompanion = [pscustomobject]@{ HasExited = $false }
+  $fakeCompanion | Add-Member ScriptMethod Dispose {}
+  $script:companionProcess = $fakeCompanion
+  Assert-Equal (Test-DualCompanionRunning) $true 'Dual companion true when companionProcess active'
+  $fakeCompanion.HasExited = $true
+  Assert-Equal (Test-DualCompanionRunning) $false 'Dual companion false after companionProcess exits'
+  $script:companionProcess = $null
 
   Add-Type -AssemblyName System.Windows.Forms
   $native = $ast.Find({ param($node)
@@ -580,6 +590,12 @@ try {
   }, $true)
   . ([ScriptBlock]::Create($native.Extent.Text))
   $script:widgetHandle = [Windows.Interop.WindowInteropHelper]::new($script:window).EnsureHandle()
+  # Verify UI-3: Set-WidgetPixelSize resolves HwndSource TransformToDevice before Show()
+  $script:designWidth = 378; $script:designHeight = 378; $script:displayScale = 1.0
+  $ensureDpi = [GptWidgetNative]::GetDpiForWindow($script:widgetHandle) / 96.0
+  if ($ensureDpi -le 0) { $ensureDpi = 1.0 }
+  $null = Set-WidgetPixelSize $ensureDpi
+  Assert-True ([Math]::Abs($script:window.Width - 378.0) -lt 0.5) 'Set-WidgetPixelSize uses HwndSource DPI matrix before Show()'
   $before = New-Object GptWidgetNative+Rect
   Assert-True ([GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$before)) 'Fixture has a window rectangle'
   function Get-WidgetPlacementDpi { 1 }

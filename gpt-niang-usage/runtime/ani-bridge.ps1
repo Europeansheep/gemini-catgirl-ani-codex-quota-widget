@@ -73,39 +73,28 @@ public static class AniNativeBridge {
 '@
 }
 
-function Get-DefaultAgyQuotaGroupNames([string]$OrderMode = 'argon-first') {
-  if ($OrderMode -eq 'gemini-first') {
-    return @('Gemini Models', 'Gemini 4 Argon', 'Claude and GPT models')
-  }
-  return @('Gemini 4 Argon', 'Gemini Models', 'Claude and GPT models')
+function Get-DefaultAgyQuotaGroupNames([string]$OrderMode = $null) {
+  return @('Gemini Models', 'Claude and GPT models')
 }
 
-function Get-AgyGroupSortWeight($Group, [string]$OrderMode = 'argon-first') {
+function Get-AgyGroupSortWeight($Group, [string]$OrderMode = $null) {
   if ($null -eq $Group) { return 999 }
   $id = ([string]$Group.id).Trim().ToLowerInvariant()
   $name = ([string]$Group.displayName).Trim()
-  $isArgon = ($id -eq 'gemini-4-argon') -or ($name -match '(?i)\bArgon\b')
-  $isGemini = ($id -eq 'gemini-models') -or (($name -match '(?i)^Gemini\b') -and -not $isArgon)
+  $isGemini = ($id -eq 'gemini-models') -or ($name -match '(?i)^Gemini\s+Models$')
   $isClaudeGpt = ($id -eq 'claude-and-gpt-models') -or ($name -match '(?i)\b(Claude|GPT)\b')
-  if ($OrderMode -eq 'gemini-first') {
-    if ($isGemini) { return 0 }
-    if ($isArgon) { return 1 }
-    if ($isClaudeGpt) { return 2 }
-    return 3
-  }
-  if ($isArgon) { return 0 }
-  if ($isGemini) { return 1 }
-  if ($isClaudeGpt) { return 2 }
+  if ($isGemini) { return 0 }
+  if ($isClaudeGpt) { return 1 }
+  if ($name -match '(?i)^Gemini\b') { return 2 }
   return 3
 }
 
-function Get-OrderedAgyGroups($Groups, [string]$OrderMode = $script:agyQuotaOrder) {
+function Get-OrderedAgyGroups($Groups, [string]$OrderMode = $null) {
   $list = @($Groups | Where-Object { $null -ne $_ })
   if ($list.Count -le 1) { return $list }
-  $mode = if ($OrderMode -in @('argon-first', 'gemini-first')) { $OrderMode } else { 'argon-first' }
   $indexed = for ($i = 0; $i -lt $list.Count; $i++) {
     [pscustomobject]@{
-      weight = Get-AgyGroupSortWeight $list[$i] $mode
+      weight = Get-AgyGroupSortWeight $list[$i]
       idx = $i
       item = $list[$i]
     }
@@ -113,27 +102,11 @@ function Get-OrderedAgyGroups($Groups, [string]$OrderMode = $script:agyQuotaOrde
   return @($indexed | Sort-Object weight, idx | ForEach-Object { $_.item })
 }
 
-function Set-AgyQuotaOrder([string]$OrderMode) {
-  if ($OrderMode -notin @('argon-first', 'gemini-first')) { return }
-  $script:agyQuotaOrder = $OrderMode
-  $script:agyQuotaGroups = Get-DefaultAgyQuotaGroupNames $OrderMode
-  $script:agyQuotaGroupIndex = 0
-  $script:agyModelViewIndex = 0
-  if (Get-Command Save-Settings -ErrorAction SilentlyContinue) { Save-Settings }
-  if ($script:characterId -eq 'gemini-cat') {
-    if (Get-Command Update-Quota -ErrorAction SilentlyContinue) { Update-Quota }
-    if (-not $script:collapsed -and $script:bubbleMode -eq 'quota' -and (Get-Command Restart-SceneTtl -ErrorAction SilentlyContinue)) {
-      Restart-SceneTtl
-    }
-  }
-}
-
 function Initialize-AniBridgeState($Settings = $null) {
   $script:autoSwitchByHost = if ($null -ne $Settings.autoSwitchByHost) { [bool]$Settings.autoSwitchByHost } else { $true }
   $script:alertPinEnabled = if ($null -ne $Settings.alertPinEnabled) { [bool]$Settings.alertPinEnabled } else { $true }
   $script:alertLeft = if ($null -ne $Settings.alertLeft) { [double]$Settings.alertLeft } else { $null }
   $script:alertTop = if ($null -ne $Settings.alertTop) { [double]$Settings.alertTop } else { $null }
-  $script:agyQuotaOrder = if ($Settings -and $Settings.agyQuotaOrder -in @('argon-first', 'gemini-first')) { [string]$Settings.agyQuotaOrder } else { 'argon-first' }
   $script:savedBeforeAlert = $null
   $script:agyStatus = $null
   $script:agyLastScan = 0
@@ -144,7 +117,7 @@ function Initialize-AniBridgeState($Settings = $null) {
   $script:agyBaselineDone = $false
   $script:agyBaselineTimeUtc = $null
   $script:agyTranscriptCache = @{}
-  $script:agyQuotaGroups = Get-DefaultAgyQuotaGroupNames $script:agyQuotaOrder
+  $script:agyQuotaGroups = Get-DefaultAgyQuotaGroupNames
   $script:agyQuotaGroupIndex = 0
   $script:agyQuotaCache = $null
   $script:agyQuotaFileStamp = 0
@@ -580,7 +553,7 @@ function Get-AntigravityQuotaStatus {
     } catch { $raw = $null }
   }
 
-  $groups = @(Get-OrderedAgyGroups $raw.groups $script:agyQuotaOrder)
+  $groups = @(Get-OrderedAgyGroups $raw.groups)
   $script:agyQuotaLastFetchOk = $groups.Count -gt 0 -and [bool]$raw.ok -and [bool]$raw.queryOk
   if (-not $StatusFilePath -and -not $script:checkOnlyMode) {
     if (!$exists -and !$script:agyQuotaInitialRequested) {
@@ -589,7 +562,7 @@ function Get-AntigravityQuotaStatus {
       $null = Request-AntigravityQuotaRefresh
     }
   }
-  $fallbackNames = Get-DefaultAgyQuotaGroupNames $script:agyQuotaOrder
+  $fallbackNames = Get-DefaultAgyQuotaGroupNames
   if ($null -eq $raw) {
     $idx = [int]$script:agyQuotaGroupIndex % $fallbackNames.Count
     return [pscustomobject]@{
@@ -812,6 +785,35 @@ function Invoke-CatgirlCharacterTap {
   }
 }
 
+function Test-DualCompanionRunning {
+  if ($script:companionMode) { return $true }
+  if ($script:companionProcess) {
+    try {
+      if (-not $script:companionProcess.HasExited) { return $true }
+    } catch {}
+    try { $script:companionProcess.Dispose() } catch {}
+    $script:companionProcess = $null
+  }
+  $baseDir = if ($script:config -and $script:config.dataDir) { [string]$script:config.dataDir } else { $null }
+  if (-not $baseDir) { return $false }
+  $rtFile = Join-Path (Join-Path $baseDir 'companion-state') 'runtime.json'
+  if (-not (Test-Path -LiteralPath $rtFile)) { return $false }
+  try {
+    $rt = Get-Content -LiteralPath $rtFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (-not $rt -or -not $rt.pid -or -not $rt.processStartedAt) { return $false }
+    $targetPid = [int]$rt.pid
+    if ($targetPid -le 0 -or $targetPid -eq $PID) { return $false }
+    $expectedStart = [DateTime]::Parse([string]$rt.processStartedAt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+    $osProc = Get-Process -Id $targetPid -ErrorAction Stop
+    try {
+      if ($osProc.ProcessName -notmatch '^(powershell|pwsh)$') { return $false }
+      return ([Math]::Abs(($osProc.StartTime.ToUniversalTime() - $expectedStart).TotalSeconds) -le 2.5)
+    } finally { $osProc.Dispose() }
+  } catch {
+    return $false
+  }
+}
+
 function Toggle-DualCompanionWindow {
   $companionDir = Join-Path $script:config.dataDir 'companion-state'
   if ($script:companionProcess -and !$script:companionProcess.HasExited) {
@@ -820,6 +822,7 @@ function Toggle-DualCompanionWindow {
       try { $script:companionProcess.Kill() } catch {}
     }
     $script:companionProcess = $null
+    if ($script:settingsMenuUi -and (Get-Command Update-WidgetSettingsMenu -ErrorAction SilentlyContinue)) { Update-WidgetSettingsMenu }
     return
   }
   $otherId = if ($script:characterId -eq 'gemini-cat') { 'gpt-dragon' } else { 'gemini-cat' }
@@ -850,7 +853,6 @@ function Toggle-DualCompanionWindow {
     bubbleScale = $script:bubbleScale
     characterId = $otherId
     autoSwitchByHost = $false
-    agyQuotaOrder = $script:agyQuotaOrder
     soundOn = $script:soundOn
     soundVolume = $script:soundVolume
   }
@@ -861,6 +863,7 @@ function Toggle-DualCompanionWindow {
   $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
   $psi.CreateNoWindow = $true
   $script:companionProcess = [Diagnostics.Process]::Start($psi)
+  if ($script:settingsMenuUi -and (Get-Command Update-WidgetSettingsMenu -ErrorAction SilentlyContinue)) { Update-WidgetSettingsMenu }
 }
 
 function Set-CurrentPositionAsAlertPin {

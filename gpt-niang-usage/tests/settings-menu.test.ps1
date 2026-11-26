@@ -68,20 +68,28 @@ try{
   Assert-Equal (Test-WidgetUpdateEditor) $true 'Open character gallery defers updater installation'
   $script:characterGallery=$null
   Assert-Equal (Test-WidgetUpdateEditor) $false 'Closed gallery returns to updater idle'
-  $expected=@('查看額度','更新額度 / 切換模型視角','換一句臺詞','✦ 切換龍娘 / 貓娘 (Alt+Q)','✦ 雙開模式：同時召喚兩隻 (Alt+W)','自動依前景視窗變身 (Codex ⇄ ANI)','✦ 貓娘額度排序','更換形象','外觀設定','聲音與點擊','編輯我的語錄','音樂律動','自動語錄','回答結束提醒','顯示與位置','更新','退出 GPT 娘')
+  $expected=@('查看額度','更新額度 / 切換模型視角','換一句臺詞','✦ 切換龍娘 / 貓娘 (Alt+Q)','✦ 雙開模式：同時召喚兩隻 (Alt+W)','自動依前景視窗變身 (Codex ⇄ ANI)','更換形象','外觀設定','聲音與點擊','編輯我的語錄','音樂律動','自動語錄','回答結束提醒','顯示與位置','更新','退出 GPT 娘')
   Assert-Equal $script:settingsMenuUi.MusicEnabled.IsChecked $false 'Music capture starts only after an explicit enable'
   Assert-Equal $script:settingsMenuUi.MusicEnabled.Items.Count 0 'Music is one direct toggle without a second mode'
   Assert-Equal ($null-eq $script:settingsMenuUi.MusicColor) $true 'Music color has no separate toggle'
   $actual=@($script:context.Items|Where-Object{$_.Header-is [string]}|ForEach-Object{$_.Header})
   Assert-Equal ($actual-join '|') ($expected-join '|') 'Menu entries and removed title block'
-  Assert-Equal $script:settingsMenuUi.AgyOrderArgon.IsChecked $true 'Argon-first quota priority defaults checked'
-  Assert-Equal $script:settingsMenuUi.AgyOrderGemini.IsChecked $false 'Gemini-first quota priority defaults unchecked'
-  $script:settingsMenuUi.AgyOrderGemini.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-  Assert-Equal $script:agyQuotaOrder 'gemini-first' 'Clicking Gemini Standard Priority applies gemini-first'
-  Assert-Equal $script:settingsMenuUi.AgyOrderGemini.IsChecked $true 'Gemini-first radio checked after switch'
-  Assert-Equal $script:settingsMenuUi.AgyOrderArgon.IsChecked $false 'Argon-first radio unchecked cleanly'
-  $script:settingsMenuUi.AgyOrderArgon.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-  Assert-Equal $script:agyQuotaOrder 'argon-first' 'Clicking Argon Priority switches back to argon-first'
+  Assert-Equal ($null-eq $script:settingsMenuUi.AgyOrder) $true 'Removed Argon quota order submenu is absent'
+  Assert-Equal ($null-eq $script:settingsMenuUi.AgyOrderArgon) $true 'Removed Argon-first radio is absent'
+  Assert-Equal ($null-eq $script:settingsMenuUi.AgyOrderGemini) $true 'Removed Gemini-first radio is absent'
+  Assert-Equal $script:settingsMenuUi.Follow.Header '僅在宿主視窗內' 'Follow-host label reflects dual hosts'
+  Assert-Equal $script:settingsMenuUi.DualCompanion.IsCheckable $true 'Dual companion entry is checkable'
+  Assert-Equal $script:settingsMenuUi.DualCompanion.IsChecked $false 'Dual companion defaults unchecked'
+  $script:dualToggleCount=0
+  $script:dualMockRunning=$false
+  function Test-DualCompanionRunning { return $script:dualMockRunning }
+  function Toggle-DualCompanionWindow { $script:dualToggleCount++; $script:dualMockRunning=!$script:dualMockRunning }
+  $script:settingsMenuUi.DualCompanion.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:dualToggleCount 1 'Clicking DualCompanion invokes toggle'
+  Assert-Equal $script:settingsMenuUi.DualCompanion.IsChecked $true 'DualCompanion reflects active companion state'
+  $script:settingsMenuUi.DualCompanion.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:dualToggleCount 2 'Second click toggles DualCompanion off'
+  Assert-Equal $script:settingsMenuUi.DualCompanion.IsChecked $false 'DualCompanion clears checkmark when companion stops'
   Assert-Equal $script:settingsMenuUi.Completion.IsChecked $false 'Reply reminders default off'
   Assert-Equal $script:settingsMenuUi.Completion.StaysOpenOnClick $true 'Reply reminder toggle retains menu interaction'
   Assert-Equal $script:settingsMenuUi.AutoQuoteEnabled.IsChecked $false 'Automatic quotes default off'

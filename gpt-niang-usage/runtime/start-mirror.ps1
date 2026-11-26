@@ -159,7 +159,6 @@ if (-not (Test-Path -LiteralPath $settingsFile)) {
     autoSwitchByHost = $true
     alertPinEnabled = $true
     taskCompletionBubble = $true
-    agyQuotaOrder = 'argon-first'
   }
   Write-MirrorFile $settingsFile ($initSettings | ConvertTo-Json -Depth 6) -CreateOnly
 }
