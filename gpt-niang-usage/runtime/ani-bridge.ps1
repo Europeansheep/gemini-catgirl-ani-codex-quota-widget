@@ -482,10 +482,22 @@ function Request-AntigravityQuotaRefresh {
     $script:agyQuotaProc = $null
   }
 
+  $outPath = Get-AgyStatusPath
   $ttlSec = if ($script:agyQuotaLastFetchOk -eq $false) { 15 } else { 60 }
-  if (-not $Force -and -not $script:agyQuotaForcePending -and $script:agyQuotaLastFetchAt -ne [DateTime]::MinValue) {
-    if (([DateTime]::UtcNow - $script:agyQuotaLastFetchAt).TotalSeconds -lt $ttlSec) {
+  if (-not $Force -and -not $script:agyQuotaForcePending) {
+    if ($script:agyQuotaLastFetchAt -ne [DateTime]::MinValue -and
+        ([DateTime]::UtcNow - $script:agyQuotaLastFetchAt).TotalSeconds -lt $ttlSec) {
       return $false
+    }
+    if ([IO.File]::Exists($outPath)) {
+      try {
+        $lastWrite = [IO.File]::GetLastWriteTimeUtc($outPath)
+        $age = ([DateTime]::UtcNow - $lastWrite).TotalSeconds
+        if ($age -ge 0 -and $age -lt $ttlSec) {
+          $script:agyQuotaLastFetchAt = $lastWrite
+          return $false
+        }
+      } catch {}
     }
   }
 
@@ -501,7 +513,6 @@ function Request-AntigravityQuotaRefresh {
   }
   if (-not $nodeExe) { return $false }
 
-  $outPath = Get-AgyStatusPath
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = $nodeExe
   $psi.Arguments = "`"$scriptPath`" --out `"$outPath`""
@@ -674,26 +685,23 @@ function Stop-VerifiedWidgetProcess {
   $targetPid = [int]$rt.pid
   if ($targetPid -le 0 -or $targetPid -eq $PID) { return $false }
 
-  $verified = $false
-  $expectedStart = $null
   try {
     $expectedStart = [DateTime]::Parse([string]$rt.processStartedAt, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
-    $cimProc = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction SilentlyContinue
-    if ($cimProc -and ($cimProc.Name -match '^(powershell|pwsh)(\.exe)?$')) {
-      $cmd = [string]$cimProc.CommandLine
-      if (Test-WidgetCommandLineMatch -CommandLine $cmd -AppDir $script:appDir) {
-        $osProc = Get-Process -Id $targetPid -ErrorAction Stop
-        try {
-          $actualStart = $osProc.StartTime.ToUniversalTime()
-          if ([Math]::Abs(($actualStart - $expectedStart).TotalSeconds) -le 2.5) {
-            $verified = $true
-          }
-        } finally { $osProc.Dispose() }
+    $osProc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
+    if (-not $osProc) { return $false }
+    try {
+      if ($osProc.ProcessName -notmatch '^(powershell|pwsh)$' -or
+          [Math]::Abs(($osProc.StartTime.ToUniversalTime() - $expectedStart).TotalSeconds) -gt 2.5) {
+        return $false
       }
-    }
-  } catch { $verified = $false }
+    } finally { $osProc.Dispose() }
 
-  if (-not $verified) { return $false }
+    $cimProc = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction SilentlyContinue
+    if (-not $cimProc -or $cimProc.Name -notmatch '^(powershell|pwsh)(\.exe)?$' -or
+        -not (Test-WidgetCommandLineMatch -CommandLine ([string]$cimProc.CommandLine) -AppDir $script:appDir)) {
+      return $false
+    }
+  } catch { return $false }
 
   $stopFlag = Join-Path $StateDir 'stop.flag'
   try { [IO.File]::WriteAllText($stopFlag, [DateTime]::UtcNow.ToString('o'), [Text.UTF8Encoding]::new($false)) } catch {}

@@ -266,13 +266,23 @@ export function mergeQuotaSnapshot(previous, next, nowMs = Date.now()) {
   return { ...next, stale: false, checkedAt: nowMs };
 }
 
-export function writeAtomicJson(targetPath, data) {
+export function writeAtomicJson(targetPath, data, options = {}) {
+  const renameSync = options.renameSync ?? fs.renameSync;
   const dir = path.dirname(targetPath);
   fs.mkdirSync(dir, { recursive: true });
   const tempPath = `${targetPath}.${randomUUID()}.tmp`;
   try {
     fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(tempPath, targetPath);
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        renameSync(tempPath, targetPath);
+        return;
+      } catch (error) {
+        if (attempt === 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error;
+        // Give a reader holding the destination open a chance to release it.
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * attempt);
+      }
+    }
   } finally {
     try {
       if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);

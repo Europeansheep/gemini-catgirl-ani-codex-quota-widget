@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchAntigravityQuota, mergeQuotaSnapshot, normalizeQuotaResponse } from '../runtime/agy-quota.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fetchAntigravityQuota, mergeQuotaSnapshot, normalizeQuotaResponse, writeAtomicJson } from '../runtime/agy-quota.mjs';
 
 const cliGroup = {
   name: 'Gemini Models', description: 'Flash and Pro',
@@ -85,6 +88,48 @@ test('failed refresh preserves the observed snapshot until a fresh observation r
   assert.equal(mergeQuotaSnapshot(stale, bad, 4000).observedAt, 1000);
   assert.deepEqual(mergeQuotaSnapshot(stale, good, 5000), { ...good, stale: false, checkedAt: 5000 });
   assert.deepEqual(mergeQuotaSnapshot(null, bad, 3000), { ...bad, stale: false, checkedAt: 3000 });
+});
+
+test('atomic JSON write retries transient rename errors and leaves only the snapshot', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'agy-status.json');
+  writeAtomicJson(target, { previous: true });
+
+  const errors = ['EBUSY', 'EPERM', 'EACCES'];
+  let attempts = 0;
+  writeAtomicJson(target, { ok: true }, {
+    renameSync(from, to) {
+      const code = errors[attempts++];
+      if (code) throw Object.assign(new Error(code), { code });
+      fs.renameSync(from, to);
+    }
+  });
+
+  assert.equal(attempts, 4);
+  assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { ok: true });
+  assert.deepEqual(fs.readdirSync(dir), ['agy-status.json']);
+});
+
+test('atomic JSON write cleans up after an immediate or exhausted rename failure', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const target = path.join(dir, 'agy-status.json');
+  writeAtomicJson(target, { previous: true });
+
+  for (const [code, expectedAttempts] of [['ENOSPC', 1], ['EBUSY', 4]]) {
+    const error = Object.assign(new Error(code), { code });
+    let attempts = 0;
+    assert.throws(() => writeAtomicJson(target, { ok: true }, {
+      renameSync() {
+        attempts++;
+        throw error;
+      }
+    }), { code });
+    assert.equal(attempts, expectedAttempts);
+    assert.deepEqual(JSON.parse(fs.readFileSync(target, 'utf8')), { previous: true });
+    assert.deepEqual(fs.readdirSync(dir), ['agy-status.json']);
+  }
 });
 
 test('normalizeQuotaResponse rejects null, empty string, and boolean remainingFraction', () => {

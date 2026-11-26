@@ -116,6 +116,9 @@ public static class GptWidgetNative {
   public static string Title(IntPtr h){var b=new StringBuilder(256);GetWindowText(h,b,256);return b.ToString();}
 }
 '@
+function Test-WidgetForegroundHostTrackingNeeded {
+  return ($script:followHost -or ($script:autoSwitchByHost -and !$script:companionMode))
+}
 function Get-TargetForegroundHost([IntPtr]$Foreground) {
   $root=[GptWidgetNative]::GetAncestor($Foreground,2)
   if($script:characterId -eq 'gemini-cat'){
@@ -264,7 +267,7 @@ function Set-WidgetFollowHost([bool]$Follow) {
     $frame=[GptWidgetNative]::Frame($script:widgetHandle)
     $script:desktopLeft=$frame.Left;$script:desktopTop=$frame.Top
   }
-  $script:followHost=$Follow;$script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero
+  $script:followHost=$Follow;$script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero;$script:lastForeground=[IntPtr](-1)
   if(!$Follow){$script:hostFollower.Detach();Set-WidgetDesktopLayer $script:widgetHandle $script:desktopTopmost}
   else{Set-WidgetDesktopLayer $script:widgetHandle $false}
   Set-Appearance;Save-Settings;Tick-Widget
@@ -920,7 +923,8 @@ if([IO.File]::Exists($stopFlag)){
 Remove-Item -LiteralPath $stopFlag -ErrorAction SilentlyContinue
 $script:worker=$null
 $script:lastWorkerProbe=0;$script:lastWorkerStart=0;$script:runtimeClosed=$false
-$script:hostHandle=Get-TargetHostWindow;$script:lastPresence=0;$script:lastHostProbe=0;$script:drag=$null
+$script:hostHandle=if(Test-WidgetForegroundHostTrackingNeeded){Get-TargetHostWindow}else{[IntPtr]::Zero}
+$script:lastPresence=0;$script:lastHostProbe=0;$script:drag=$null
 $script:lastForeground=[IntPtr](-1);$script:foregroundHost=[IntPtr]::Zero;$script:foregroundOwn=$false
 $script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero;$script:updating=$false
 $interop=New-Object Windows.Interop.WindowInteropHelper($script:window)
@@ -1146,8 +1150,9 @@ function Tick-Widget {
     if($now-$script:lastPresence-ge 1000){Write-WidgetPresence $true $now;$script:lastPresence=$now;Update-Quota;Read-DisplayRequest;Tick-CompletionNotifications $true}
     return
   }
+  $trackForegroundHost=$script:followHost -or ($script:autoSwitchByHost -and (Test-WidgetForegroundHostTrackingNeeded))
   $foreground=[GptWidgetNative]::GetAncestor([GptWidgetNative]::GetForegroundWindow(),2)
-  if($foreground-ne $script:lastForeground -or ($script:hostHandle-ne [IntPtr]::Zero -and ![GptWidgetNative]::IsWindow($script:hostHandle))){
+  if($foreground-ne $script:lastForeground -or ($trackForegroundHost -and $script:hostHandle-ne [IntPtr]::Zero -and ![GptWidgetNative]::IsWindow($script:hostHandle))){
     $script:lastForeground=$foreground
     $script:foregroundOwn=[GptWidgetNative]::ProcessId($foreground)-eq $PID
     if(('AniNativeBridge' -as [type]) -and (Test-WidgetAutoSwitchAllowed)){
@@ -1158,13 +1163,20 @@ function Tick-Widget {
         try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
       }
     }
-    $script:foregroundHost=Get-TargetForegroundHost $foreground
-    if($script:foregroundHost-ne [IntPtr]::Zero){$script:hostHandle=$script:foregroundHost;$script:lastPosition=$null}
-    elseif($script:hostHandle-eq [IntPtr]::Zero -or ![GptWidgetNative]::IsWindow($script:hostHandle)){$script:hostHandle=[IntPtr]::Zero;$script:lastHostProbe=0;$script:lastPosition=$null}
+    if($trackForegroundHost){
+      $script:foregroundHost=Get-TargetForegroundHost $foreground
+      if($script:foregroundHost-ne [IntPtr]::Zero){$script:hostHandle=$script:foregroundHost;$script:lastPosition=$null}
+      elseif($script:hostHandle-eq [IntPtr]::Zero -or ![GptWidgetNative]::IsWindow($script:hostHandle)){$script:hostHandle=[IntPtr]::Zero;$script:lastHostProbe=0;$script:lastPosition=$null}
+    }else{
+      $script:hostHandle=[IntPtr]::Zero
+      $script:foregroundHost=[IntPtr]::Zero
+      $script:lastHostProbe=0
+    }
   }
-  if($script:hostHandle-eq [IntPtr]::Zero -and $now-$script:lastHostProbe-gt 1000){$script:hostHandle=Get-TargetHostWindow;$script:lastHostProbe=$now}
-  $hostVisible=$script:hostHandle-ne [IntPtr]::Zero -and [GptWidgetZOrderNative]::VisibleSurface($script:hostHandle) -and ![GptWidgetNative]::IsIconic($script:hostHandle)
-  $hostReady=Test-WidgetHostReady $script:hostReadiness $script:hostHandle $now
+  if($trackForegroundHost -and $script:hostHandle-eq [IntPtr]::Zero -and $now-$script:lastHostProbe-gt 1000){$script:hostHandle=Get-TargetHostWindow;$script:lastHostProbe=$now}
+  $trackedHost=if($trackForegroundHost){$script:hostHandle}else{[IntPtr]::Zero}
+  $hostVisible=$trackedHost-ne [IntPtr]::Zero -and [GptWidgetZOrderNative]::VisibleSurface($trackedHost) -and ![GptWidgetNative]::IsIconic($trackedHost)
+  $hostReady=Test-WidgetHostReady $script:hostReadiness $trackedHost $now
   if(!$script:followHost){$script:hostReadiness.desktopStarted=$true}
   $visible=if($script:followHost){$hostVisible -and $hostReady}else{$script:hostReadiness.desktopStarted}
   $placementFrame=if($visible){Get-WidgetPlacementFrame}else{$null}
@@ -1244,7 +1256,8 @@ $script:winEventCallback=[GptWidgetNative+WinEventProc]{param($hook,$ev,$hwnd,$o
   if($hwnd-eq $script:hostHandle -and $objectId-eq 0 -and $childId-eq 0){
     if($ev-eq 16){$script:context.IsOpen=$false}
   }
-  if($ev-eq 3 -or ($objectId-eq 0 -and $childId-eq 0 -and ($hwnd-eq $script:hostHandle -or ($script:hostHandle-eq [IntPtr]::Zero -and ([GptWidgetNative]::IsCodex($hwnd) -or [GptWidgetNative]::IsAntigravity($hwnd)))))){
+  if((Test-WidgetForegroundHostTrackingNeeded) -and
+     ($ev-eq 3 -or ($objectId-eq 0 -and $childId-eq 0 -and ($hwnd-eq $script:hostHandle -or ($script:hostHandle-eq [IntPtr]::Zero -and ([GptWidgetNative]::IsCodex($hwnd) -or [GptWidgetNative]::IsAntigravity($hwnd))))))){
     # Native movement is immediate. Only lifecycle, DPI/resize and popup layout
     # need the slower PowerShell update.
     if(!$script:hostEventTimer.IsEnabled){$script:hostEventTimer.Start()}

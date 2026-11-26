@@ -256,6 +256,22 @@ try {
     Assert-True (!(Test-WidgetCommandLineMatch ("powershell $option " + $direct) $install)) 'Command mode rejected'
   }
 
+  $exitedStateDir = Join-Path $testRoot 'exited-widget'
+  $null = New-Item -ItemType Directory -Path $exitedStateDir
+  @{ pid = [int]::MaxValue; processStartedAt = [DateTime]::UtcNow.ToString('o') } |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $exitedStateDir 'runtime.json') -Encoding UTF8
+  & {
+    $cimCalls = [System.Collections.Generic.List[string]]::new()
+    function Get-CimInstance {
+      [CmdletBinding()]
+      param([string]$ClassName, [string]$Filter)
+      $cimCalls.Add($Filter)
+    }
+    Assert-Equal (Stop-VerifiedWidgetProcess -StateDir $exitedStateDir -WaitMs 0) $false 'Missing widget PID is rejected'
+    Assert-Equal $cimCalls.Count 0 'Missing widget PID skips WMI verification'
+    Assert-True (!(Test-Path -LiteralPath (Join-Path $exitedStateDir 'stop.flag'))) 'Missing widget PID leaves no stop request'
+  }
+
   # ------------------------------------------------------------------
   # Case 6: Real Antigravity quota rendering, single-window collapse,
   # 0% bar=0, failure state, and Codex <-> Gemini tooltip isolation
@@ -357,10 +373,22 @@ try {
   Assert-Equal $script:status.error 'offline' 'Stale snapshot preserves refresh error'
   # A local executable with no network behavior stands in for the refresh worker.
   $script:config.nodePath = Join-Path $env:WINDIR 'System32\where.exe'
+  $script:companionMode = $true
+  $script:agyQuotaLastFetchAt = [DateTime]::MinValue
+  [IO.File]::SetLastWriteTimeUtc($mockAgyPath, [DateTime]::UtcNow.AddSeconds(-3))
+  Assert-Equal (& $refreshQuota) $false 'Fresh shared snapshot suppresses a companion worker launch'
+  Assert-Equal $script:agyQuotaProc $null 'No quota worker was spawned'
+  Assert-Equal $script:agyQuotaLastFetchAt ([IO.File]::GetLastWriteTimeUtc($mockAgyPath)) 'Shared write time is cached in memory'
+  Assert-True (& $refreshQuota -Force -Sync) 'Explicit companion refresh bypasses the shared snapshot TTL'
+
+  [IO.File]::SetLastWriteTimeUtc($mockAgyPath, [DateTime]::UtcNow.AddSeconds(-20))
   $script:agyQuotaLastFetchAt = [DateTime]::UtcNow.AddSeconds(-12)
   Assert-True (!(& $refreshQuota)) 'Stale retry waits for 15 seconds'
   $script:agyQuotaLastFetchAt = [DateTime]::UtcNow.AddSeconds(-16)
-  Assert-True (& $refreshQuota -Sync) 'Stale retry starts after 15 seconds'
+  Assert-True (& $refreshQuota -Sync) 'Companion retry starts once both timestamps expire'
+  $script:companionMode = $false
+
+  [IO.File]::SetLastWriteTimeUtc($mockAgyPath, [DateTime]::UtcNow)
   # Simulate a forced request during an active fetch, followed by its exit.
   $worker = [pscustomobject]@{ HasExited = $false }
   $worker | Add-Member ScriptMethod Dispose {}
@@ -368,7 +396,7 @@ try {
   Assert-True (& $refreshQuota -Force) 'A force request while busy is accepted'
   Assert-True $script:agyQuotaForcePending 'Busy worker retains the force request'
   $worker.HasExited = $true
-  Assert-True (& $refreshQuota -Sync) 'Queued force bypasses the recent retry timestamp'
+  Assert-True (& $refreshQuota -Sync) 'Queued force bypasses both timestamps'
   Assert-True (!$script:agyQuotaForcePending) 'Successful launch consumes the queued request'
   $script:config.nodePath = $null
   [IO.File]::WriteAllText($mockAgyPath, ($mockAgy | ConvertTo-Json -Depth 8))
@@ -629,6 +657,27 @@ try {
   Assert-True (!$script:window.Topmost -and $script:desktopTopmost) 'Actual prior Topmost restored'
   Assert-Equal $script:desktopLeft 99 'Unpin preserves settings changed during the alert'
   $script:window.Close()
+
+  $trackingDef = $ast.Find({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-WidgetForegroundHostTrackingNeeded'
+  }, $true)
+  . ([ScriptBlock]::Create($trackingDef.Extent.Text))
+  $trackingCases = @(
+    @($false, $false, $false, $false),
+    @($false, $false, $true,  $false),
+    @($false, $true,  $false, $true),
+    @($false, $true,  $true,  $false),
+    @($true,  $false, $false, $true),
+    @($true,  $false, $true,  $true),
+    @($true,  $true,  $false, $true),
+    @($true,  $true,  $true,  $true)
+  )
+  foreach ($case in $trackingCases) {
+    $script:followHost, $script:autoSwitchByHost, $script:companionMode, $expectedTracking = $case
+    Assert-Equal (Test-WidgetForegroundHostTrackingNeeded) $expectedTracking "Foreground tracking with followHost=$script:followHost, autoSwitchByHost=$script:autoSwitchByHost, companionMode=$script:companionMode"
+  }
+
   Write-Output 'ALL ANI-BRIDGE REGRESSION TESTS PASSED'
 } finally {
   if (Test-Path -LiteralPath $testRoot) {
