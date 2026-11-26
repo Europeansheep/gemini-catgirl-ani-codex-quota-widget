@@ -656,6 +656,90 @@ try {
   Assert-Equal ([IO.File]::ReadAllBytes($requestPath)[0]) 0x7B 'Companion display request JSON starts with an opening brace without a BOM'
   Write-Output 'PASS: Dual companion placement and startup files'
 
+  & {
+    $companionDir = Join-Path $script:config.dataDir 'companion-state'
+    $null = New-Item -ItemType Directory -Path $companionDir -Force
+    $stopFlag = Join-Path $companionDir 'stop.flag'
+
+    function Stop-VerifiedWidgetProcess([string]$StateDir, [int]$WaitMs) {
+      $script:companionProcess.Calls.Add("verify:$WaitMs")
+      $script:companionProcess.VerifiedStateDir = $StateDir
+      $script:companionProcess.HasExited = $script:companionProcess.ExitAt -eq 'verify'
+      return $script:companionProcess.HasExited
+    }
+
+    foreach ($case in @(
+      @{ ExitAt = 'wait'; Calls = 'wait:600,dispose' }
+      @{ ExitAt = 'verify'; Calls = 'wait:600,verify:400,dispose' }
+      @{ ExitAt = 'kill'; Calls = 'wait:600,verify:400,kill,dispose' }
+    )) {
+      Remove-Item -LiteralPath $stopFlag -ErrorAction SilentlyContinue
+      $process = [pscustomobject]@{
+        HasExited = $false
+        ExitAt = $case.ExitAt
+        Calls = [Collections.Generic.List[string]]::new()
+        StopFlag = $stopFlag
+        FlagAtWait = $null
+        VerifiedStateDir = $null
+      }
+      $process | Add-Member ScriptMethod WaitForExit {
+        param([int]$WaitMs)
+        $this.Calls.Add("wait:$WaitMs")
+        $this.FlagAtWait = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($this.StopFlag))
+        $this.HasExited = $this.ExitAt -eq 'wait'
+        return $this.HasExited
+      }
+      $process | Add-Member ScriptMethod Kill { $this.Calls.Add('kill'); $this.HasExited = $true }
+      $process | Add-Member ScriptMethod Dispose { $this.Calls.Add('dispose') }
+      $script:companionProcess = $process
+
+      $beforeStop = [DateTime]::UtcNow
+      Assert-Equal (Stop-DualCompanionProcess -CompanionDir $companionDir) $true 'Tracked companion was handled'
+      Assert-Equal ($process.Calls -join ',') $case.Calls "Shutdown sequence when companion exits at $($case.ExitAt)"
+      Assert-True ($null -eq $script:companionProcess) 'Shutdown clears the process handle'
+      $timestamp = [DateTime]::MinValue
+      Assert-True ([DateTime]::TryParseExact($process.FlagAtWait, 'o', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$timestamp)) 'Wait sees an ISO timestamp in stop.flag with no UTF-8 BOM'
+      Assert-True ($timestamp.Kind -eq [DateTimeKind]::Utc -and $timestamp -ge $beforeStop -and $timestamp -le [DateTime]::UtcNow) 'stop.flag contains the current UTC time'
+      if ($case.ExitAt -ne 'wait') {
+        Assert-Equal $process.VerifiedStateDir $companionDir 'Verified stop uses the companion state directory'
+      }
+    }
+    Write-Output 'PASS: Dual companion graceful shutdown and fallback'
+  }
+
+  & {
+    function New-Item { throw 'Toggle unexpectedly reached companion startup' }
+
+    $originalWindow = $script:window
+    $companionWindow = [pscustomobject]@{ CloseCount = 0 }
+    $companionWindow | Add-Member ScriptMethod Close { $this.CloseCount++ }
+    try {
+      $script:window = $companionWindow
+      $script:companionMode = $true
+      Toggle-DualCompanionWindow
+      Assert-Equal $companionWindow.CloseCount 1 'Companion toggle closes its own window'
+      Assert-True ($null -eq $script:companionProcess) 'Companion toggle leaves no new process'
+    } finally {
+      $script:window = $originalWindow
+      $script:companionMode = $false
+    }
+    Write-Output 'PASS: Dual companion self-close'
+
+    function Test-DualCompanionRunning { return $true }
+    $stopRequests = [Collections.Generic.List[object]]::new()
+    function Stop-DualCompanionProcess([string]$CompanionDir, [int]$WaitMs) {
+      $stopRequests.Add(@{ Directory = $CompanionDir; WaitMs = $WaitMs })
+      return $true
+    }
+
+    Toggle-DualCompanionWindow
+    Assert-Equal $stopRequests.Count 1 'Primary toggle handles an orphan without a process handle'
+    Assert-Equal $stopRequests[0].Directory (Join-Path $script:config.dataDir 'companion-state') 'Orphan stop uses the companion state directory'
+    Assert-Equal $stopRequests[0].WaitMs 600 'Orphan toggle requests a 600 ms wait'
+    Assert-True ($null -eq $script:companionProcess) 'Orphan toggle leaves no new process'
+    Write-Output 'PASS: Dual companion orphan toggle-off'
+  }
+
   Add-Type -AssemblyName System.Windows.Forms
   $native = $ast.Find({ param($node)
     $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-Type' -and

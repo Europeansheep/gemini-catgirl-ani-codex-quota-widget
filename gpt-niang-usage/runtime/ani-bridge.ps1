@@ -846,14 +846,45 @@ function Write-DualCompanionStartupFiles([string]$CompanionDir, [hashtable]$Comp
   [IO.File]::WriteAllText((Join-Path $CompanionDir 'display-request.json'), ($displayRequest | ConvertTo-Json -Compress), $utf8NoBom)
 }
 
-function Toggle-DualCompanionWindow {
-  $companionDir = Join-Path $script:config.dataDir 'companion-state'
-  if ($script:companionProcess -and !$script:companionProcess.HasExited) {
-    $stopped = Stop-VerifiedWidgetProcess -StateDir $companionDir -WaitMs 1200
-    if (-not $stopped) {
-      try { $script:companionProcess.Kill() } catch {}
+function Stop-DualCompanionProcess([string]$CompanionDir, [int]$WaitMs = 600) {
+  if ($script:companionProcess) {
+    try {
+      if (!$script:companionProcess.HasExited) {
+        try {
+          $stopFlag = Join-Path $CompanionDir 'stop.flag'
+          [IO.File]::WriteAllText($stopFlag, [DateTime]::UtcNow.ToString('o'), [Text.UTF8Encoding]::new($false))
+        } catch {}
+        if ($WaitMs -gt 0) {
+          try { $null = $script:companionProcess.WaitForExit($WaitMs) } catch {}
+        }
+        if (!$script:companionProcess.HasExited) {
+          try { $null = Stop-VerifiedWidgetProcess -StateDir $CompanionDir -WaitMs 400 } catch {}
+          if (!$script:companionProcess.HasExited) { $script:companionProcess.Kill() }
+        }
+      }
+    } catch {} finally {
+      try { $script:companionProcess.Dispose() } catch {}
+      $script:companionProcess = $null
     }
-    $script:companionProcess = $null
+    return $true
+  }
+
+  if (Test-DualCompanionRunning) {
+    $null = Stop-VerifiedWidgetProcess -StateDir $CompanionDir -WaitMs ([Math]::Max($WaitMs, 400))
+    return $true
+  }
+  return $false
+}
+
+function Toggle-DualCompanionWindow {
+  if ($script:companionMode) {
+    if ($script:window) { $script:window.Close() }
+    return
+  }
+
+  $companionDir = Join-Path $script:config.dataDir 'companion-state'
+  if (Test-DualCompanionRunning) {
+    $null = Stop-DualCompanionProcess -CompanionDir $companionDir -WaitMs 600
     if ($script:settingsMenuUi -and (Get-Command Update-WidgetSettingsMenu -ErrorAction SilentlyContinue)) { Update-WidgetSettingsMenu }
     return
   }

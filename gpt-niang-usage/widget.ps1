@@ -1110,7 +1110,14 @@ function Ensure-QuotaWorker([long]$now){
 }
 function Stop-WidgetRuntime {
   if($script:runtimeClosed){return};$script:runtimeClosed=$true
-  try{if($script:companionProcess -and !$script:companionProcess.HasExited){$script:companionProcess.Kill()}}catch{}
+  try{
+    if(!$script:companionMode){
+      if(Get-Command Stop-DualCompanionProcess -ErrorAction SilentlyContinue){
+        $companionDir=if($script:config -and $script:config.dataDir){Join-Path $script:config.dataDir 'companion-state'}else{Join-Path $script:dataDir 'companion-state'}
+        $null=Stop-DualCompanionProcess -CompanionDir $companionDir -WaitMs 600
+      }elseif($script:companionProcess -and !$script:companionProcess.HasExited){$script:companionProcess.Kill()}
+    }
+  }catch{}
   try{if($script:occlusionRecovery){$script:occlusionRecovery.Dispose()}}catch{}
   try{Stop-WidgetMusic}catch{}
   try{if($script:hostFollower){$script:hostFollower.Dispose()}}catch{}
