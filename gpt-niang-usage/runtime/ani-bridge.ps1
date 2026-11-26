@@ -15,6 +15,10 @@ public static class AniNativeBridge {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder b, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+  [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int index);
+  public static bool MainWindowStyle(long style, long extended) {
+    return (extended & 0x80) == 0 && (extended & 0x08000000) == 0 && (extended & 0x40000) != 0 && (style & 0x10000) != 0;
+  }
   [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
   [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
@@ -31,10 +35,10 @@ public static class AniNativeBridge {
     }
     if (!procName.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)) return false;
     if (String.IsNullOrEmpty(exePath)) return false;
-    return exePath.IndexOf("\\Programs\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-           exePath.IndexOf("\\Program Files\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-           exePath.IndexOf("\\Program Files (x86)\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) >= 0 ||
-           exePath.IndexOf("\\AppData\\Local\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+    return exePath.EndsWith("\\Programs\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) ||
+           exePath.EndsWith("\\Program Files\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) ||
+           exePath.EndsWith("\\Program Files (x86)\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase) ||
+           exePath.EndsWith("\\AppData\\Local\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase);
   }
 
   public static string DetectHostKind(IntPtr hwnd) {
@@ -42,6 +46,10 @@ public static class AniNativeBridge {
     var cls = new StringBuilder(128);
     GetClassName(hwnd, cls, 128);
     if (cls.ToString() != "Chrome_WidgetWin_1") return null;
+    if (!MainWindowStyle(GetWindowLong(hwnd, -16), GetWindowLong(hwnd, -20))) return null;
+    var title = new StringBuilder(256);
+    GetWindowText(hwnd, title, title.Capacity);
+    if (title.Length == 0) return null;
     uint pid;
     GetWindowThreadProcessId(hwnd, out pid);
     try {
@@ -143,17 +151,147 @@ function Initialize-AniBridgeState($Settings = $null) {
   $script:agyQuotaLastFetchAt = [DateTime]::MinValue
   $script:agyQuotaLastFetchOk = $true
   $script:agyQuotaProc = $null
-  $script:agyQuotaSyncAttempted = $false
+  $script:agyQuotaInitialRequested = $false
+  $script:agyQuotaForcePending = $false
   $script:companionProcess = $null
 }
 
 function Trigger-CompletionNotification([int]$Count = 1, [string]$Source = 'antigravity') {
-  if ($Count -le 0) { return }
-  if ($script:completionNotificationsEnabled) {
+  if ($Count -le 0 -or !$script:completionNotificationsEnabled) { return }
+  if (Get-Command Add-PendingCompletionSource -ErrorAction SilentlyContinue) {
+    Add-PendingCompletionSource $Source $Count
+  } else {
     $script:completionReceived += $Count
     $script:completionPending = $true
     $script:lastCompletionSource = $Source
   }
+}
+
+# A longer file can contain edits anywhere in the parsed prefix. Verify its
+# bytes in blocks so only appended rows need UTF-8 decoding and JSON parsing.
+function Test-AgyTranscriptPrefix([IO.FileStream]$Stream, $Entry, [long]$End, [switch]$Record) {
+  $blockSize = 65536
+  if ($Record) {
+    $firstBlock = [int][Math]::Floor($Entry.verifiedLength / $blockSize)
+    $Entry.blockHashes.RemoveRange($firstBlock, $Entry.blockHashes.Count - $firstBlock)
+  } else { $firstBlock = 0 }
+  $Stream.Position = [long]$firstBlock * $blockSize
+  $buffer = [byte[]]::new($blockSize)
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try {
+    for ($i = $firstBlock; $Stream.Position -lt $End; $i++) {
+      $size = [int][Math]::Min([long]$blockSize, $End - $Stream.Position)
+      if ($Stream.Read($buffer, 0, $size) -ne $size) { throw 'Transcript changed during read' }
+      $hash = [Convert]::ToBase64String($sha.ComputeHash($buffer, 0, $size))
+      if ($Record) { $Entry.blockHashes.Add($hash) }
+      elseif ($hash -cne $Entry.blockHashes[$i]) { return $false }
+    }
+    if ($Record) { $Entry.verifiedLength = $End }
+    return $true
+  } finally { $sha.Dispose() }
+}
+
+function Read-AgyTranscript([IO.FileInfo]$LogInfo, $Cached) {
+  $stream = [IO.File]::Open($LogInfo.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+  try {
+    $len = $stream.Length
+    $append = $cached -and $len -gt $cached.length -and $cached.byteOffset -gt 0 -and
+      $cached.path -eq $LogInfo.FullName -and $cached.created -eq $LogInfo.CreationTimeUtc -and
+      (Test-AgyTranscriptPrefix $stream $cached $cached.byteOffset)
+    if ($append -and $cached.unterminated) {
+      $stream.Position = $cached.byteOffset
+      $append = $stream.ReadByte() -in @(10, 13)
+    }
+    if ($append) {
+      $entry = $cached
+      $offset = $cached.byteOffset
+    } else {
+      $entry = @{
+        path = $LogInfo.FullName; created = $LogInfo.CreationTimeUtc
+        convoModel = 'Gemini (Default)'; rowCount = 0
+        userTurns = [Collections.Generic.List[object]]::new()
+        plannerSteps = [Collections.Generic.List[object]]::new()
+        completedSteps = [Collections.Generic.List[object]]::new()
+        blockHashes = [Collections.Generic.List[string]]::new(); verifiedLength = 0
+        stepKey = '0'; isFinalReply = $false
+      }
+      $offset = 0
+    }
+    $stream.Position = $offset
+    $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, ($offset -eq 0), 4096, $true)
+    try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+    if ($stream.Length -ne $len) { throw 'Transcript grew during read' }
+    $lines = [regex]::Split($text, '\r\n|\n|\r')
+    $entry.byteOffset = $len
+    $entry.unterminated = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      $line = $lines[$i]
+      if (-not $line.Trim()) { continue }
+      $obj = $null
+      try { $obj = $line | ConvertFrom-Json -ErrorAction Stop } catch {
+        if ($i -eq $lines.Count - 1) {
+          # Retry the partial row, including an incomplete UTF-8 character.
+          $prefixLength = $text.Length - $line.Length
+          $entry.byteOffset = $offset + [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $prefixLength))
+          if ($offset -eq 0 -and $len -ge 3) {
+            $stream.Position = 0
+            if ($stream.ReadByte() -eq 239 -and $stream.ReadByte() -eq 187 -and $stream.ReadByte() -eq 191) { $entry.byteOffset += 3 }
+          }
+          break
+        }
+      }
+      $entry.rowCount++
+      $entry.unterminated = $i -eq $lines.Count - 1
+      $rowType = if ($null -ne $obj -and $null -ne $obj.type) { [string]$obj.type } else { '' }
+      $rowStatus = if ($null -ne $obj -and $null -ne $obj.status) { [string]$obj.status } else { '' }
+      $rowStepKey = if ($null -ne $obj -and $null -ne $obj.step_index) { [string]$obj.step_index } else { [string]$entry.rowCount }
+
+      $ts = $null
+      if ($null -ne $obj -and $null -ne $obj.created_at) {
+        if ($obj.created_at -is [DateTime]) {
+          $ts = $obj.created_at.ToUniversalTime()
+        } else {
+          try { $ts = [DateTime]::Parse([string]$obj.created_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch {}
+        }
+      }
+      if ($null -eq $ts) { $ts = $logInfo.LastWriteTimeUtc }
+
+      if ($null -ne $obj) {
+        if ($rowType -eq 'USER_INPUT') {
+          if ($obj.content -is [string] -and $obj.content -match 'Model Selection` from .*? to ([^\r\n`"]+?)(?:\.\s|\.$|$)') {
+            $entry.convoModel = $Matches[1].Trim()
+          }
+          $entry.userTurns.Add(@{ ts = $ts; model = $entry.convoModel })
+        } elseif ($rowType -eq 'PLANNER_RESPONSE') {
+          if ($obj.model -is [string] -and $obj.model.Trim()) { $entry.convoModel = $obj.model.Trim() }
+          $entry.plannerSteps.Add(@{ ts = $ts; model = $entry.convoModel })
+        }
+      }
+
+      $hasToolCalls = ($null -ne $obj -and $null -ne $obj.tool_calls -and @($obj.tool_calls).Count -gt 0)
+      $isRowFinal = ($null -ne $obj) -and ($rowType -eq 'PLANNER_RESPONSE') -and ($rowStatus -eq 'DONE') -and (-not $hasToolCalls)
+      if ($isRowFinal) {
+        $entry.completedSteps.Add([pscustomobject]@{ stepKey = $rowStepKey; endTs = $ts })
+      }
+
+      $entry.stepKey = $rowStepKey
+      $entry.isFinalReply = $isRowFinal
+    }
+    $entry.isSubagent = $entry.userTurns.Count -eq 0
+    $entry.length = $len
+    $entry.lastWriteTicks = $LogInfo.LastWriteTimeUtc.Ticks
+    $null = Test-AgyTranscriptPrefix $stream $entry $entry.byteOffset -Record
+    return $entry
+  } finally { $stream.Dispose() }
+}
+
+function Get-AgyModelStats($Stats, $Row) {
+  if (!$Stats.ContainsKey($Row.model)) {
+    $Stats[$Row.model] = @{ name = $Row.model; turns5h = 0; turns7d = 0; steps5h = 0; lastUsed = $Row.ts }
+  }
+  $stat = $Stats[$Row.model]
+  if ($Row.ts -gt $stat.lastUsed) { $stat.lastUsed = $Row.ts }
+  return $stat
 }
 
 function Get-AntigravityDynamicStatus {
@@ -163,7 +301,7 @@ function Get-AntigravityDynamicStatus {
   )
   $nowUtc = [DateTime]::UtcNow
   $nowMs = [DateTimeOffset]::new($nowUtc).ToUnixTimeMilliseconds()
-  if (-not $Force -and $script:agyStatus -and ($nowMs - $script:agyLastScan -lt 800)) {
+  if (-not $Force -and $script:agyStatus -and ($nowMs - $script:agyLastScan -lt 2500)) {
     return $script:agyStatus
   }
   $script:agyLastScan = $nowMs
@@ -211,101 +349,29 @@ function Get-AntigravityDynamicStatus {
         $len = $logInfo.Length
         $cached = $script:agyTranscriptCache[$dir.Name]
 
-        if ($cached -and $cached.lastWriteTicks -eq $ticks -and $cached.length -eq $len) {
+        if ($cached -and $cached.path -eq $logFile -and $cached.lastWriteTicks -eq $ticks -and $cached.length -eq $len) {
           $entry = $cached
         } else {
-          $lines = [IO.File]::ReadAllLines($logFile, [Text.Encoding]::UTF8)
-          $convoModel = 'Gemini (Default)'
-          $userTimestamps = New-Object 'System.Collections.Generic.List[DateTime]'
-          $plannerTimestamps = New-Object 'System.Collections.Generic.List[DateTime]'
-          $completedSteps = New-Object 'System.Collections.Generic.List[object]'
-          $lastStepKey = $null
-          $lastIsFinalReply = $false
-          $lastEndTs = $logInfo.LastWriteTimeUtc
-          $nonEmptyIdx = 0
-
-          foreach ($line in $lines) {
-            if (-not $line -or -not $line.Trim()) { continue }
-            $nonEmptyIdx++
-            $obj = $null
-            try { $obj = $line | ConvertFrom-Json -ErrorAction Stop } catch { $obj = $null }
-
-            $rowType = if ($null -ne $obj -and $null -ne $obj.type) { [string]$obj.type } else { '' }
-            $rowStatus = if ($null -ne $obj -and $null -ne $obj.status) { [string]$obj.status } else { '' }
-            $rowStepKey = if ($null -ne $obj -and $null -ne $obj.step_index) { [string]$obj.step_index } else { "$nonEmptyIdx" }
-
-            $ts = $null
-            if ($null -ne $obj -and $null -ne $obj.created_at) {
-              if ($obj.created_at -is [DateTime]) {
-                $ts = $obj.created_at.ToUniversalTime()
-              } else {
-                try { $ts = [DateTime]::Parse([string]$obj.created_at, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime() } catch {}
-              }
-            }
-            if ($null -eq $ts) { $ts = $logInfo.LastWriteTimeUtc }
-
-            if ($null -ne $obj) {
-              if ($rowType -eq 'USER_INPUT') {
-                $userTimestamps.Add($ts)
-                if ($obj.content -is [string] -and $obj.content -match 'Model Selection` from .*? to ([^.\r\n`"]+)') {
-                  $convoModel = $Matches[1].Trim()
-                }
-              } elseif ($rowType -eq 'PLANNER_RESPONSE') {
-                $plannerTimestamps.Add($ts)
-              }
-            }
-
-            $hasToolCalls = ($null -ne $obj -and $null -ne $obj.tool_calls -and @($obj.tool_calls).Count -gt 0)
-            $isRowFinal = ($null -ne $obj) -and ($rowType -eq 'PLANNER_RESPONSE') -and ($rowStatus -eq 'DONE') -and (-not $hasToolCalls)
-            if ($isRowFinal) {
-              $completedSteps.Add([pscustomobject]@{ stepKey = $rowStepKey; endTs = $ts })
-            }
-
-            $lastStepKey = $rowStepKey
-            $lastIsFinalReply = $isRowFinal
-            $lastEndTs = $ts
-          }
-
-          if ($null -eq $lastStepKey) { $lastStepKey = "$($lines.Count)" }
-
-          $entry = @{
-            lastWriteTicks = $ticks
-            length = $len
-            convoModel = $convoModel
-            userTimestamps = $userTimestamps
-            plannerTimestamps = $plannerTimestamps
-            completedSteps = $completedSteps.ToArray()
-            stepKey = $lastStepKey
-            isFinalReply = [bool]$lastIsFinalReply
-            endTs = $lastEndTs
-          }
+          $entry = Read-AgyTranscript $logInfo $cached
           $script:agyTranscriptCache[$dir.Name] = $entry
         }
 
-        $convoModel = $entry.convoModel
-        foreach ($uTs in $entry.userTimestamps) {
-          if ($uTs -ge $sevenDaysAgo) {
-            if (-not $modelStats.ContainsKey($convoModel)) {
-              $modelStats[$convoModel] = @{ name = $convoModel; turns5h = 0; turns7d = 0; steps5h = 0; lastUsed = $uTs }
-            }
-            $modelStats[$convoModel].turns7d++
-            $total7dTurns++
-            if ($uTs -ge $fiveHoursAgo) {
-              $modelStats[$convoModel].turns5h++
-              $total5hTurns++
-            }
-            if ($uTs -gt $modelStats[$convoModel].lastUsed) {
-              $modelStats[$convoModel].lastUsed = $uTs
-            }
+        if ($entry.isSubagent) { continue }
+        foreach ($turn in $entry.userTurns) {
+          if ($turn.ts -lt $sevenDaysAgo) { continue }
+          $stat = Get-AgyModelStats $modelStats $turn
+          $stat.turns7d++
+          $total7dTurns++
+          if ($turn.ts -ge $fiveHoursAgo) {
+            $stat.turns5h++
+            $total5hTurns++
           }
         }
-        foreach ($pTs in $entry.plannerTimestamps) {
-          if ($pTs -ge $fiveHoursAgo) {
-            $total5hSteps++
-            if ($modelStats.ContainsKey($convoModel)) {
-              $modelStats[$convoModel].steps5h++
-            }
-          }
+        foreach ($step in $entry.plannerSteps) {
+          if ($step.ts -lt $fiveHoursAgo) { continue }
+          $stat = Get-AgyModelStats $modelStats $step
+          $stat.steps5h++
+          $total5hSteps++
         }
 
         $stepKey = $entry.stepKey
@@ -353,9 +419,9 @@ function Get-AntigravityDynamicStatus {
 
         if ($logInfo.LastWriteTimeUtc -gt $latestConvoTime) {
           $latestConvoTime = $logInfo.LastWriteTimeUtc
-          $currentModel = $convoModel
+          $currentModel = $entry.convoModel
         }
-      } catch {}
+      } catch { $script:agyTranscriptCache.Remove($dir.Name) }
     }
   }
 
@@ -373,13 +439,7 @@ function Get-AntigravityDynamicStatus {
     if ($latestReplyMs -gt $script:agyLastCompletionAt) {
       $script:agyLastCompletionAt = $latestReplyMs
     }
-    if (Get-Command Trigger-CompletionNotification -ErrorAction SilentlyContinue) {
-      Trigger-CompletionNotification $newCompletions 'antigravity'
-    } elseif ($script:completionNotificationsEnabled) {
-      $script:completionReceived += $newCompletions
-      $script:completionPending = $true
-      $script:lastCompletionSource = 'antigravity'
-    }
+    Trigger-CompletionNotification $newCompletions 'antigravity'
   }
 
   $result = [pscustomobject]@{
@@ -419,12 +479,43 @@ function Get-AgyStatusPath {
   return (Join-Path $baseDir 'agy-status.json')
 }
 
+function Stop-AntigravityQuotaProcess {
+  $proc = $script:agyQuotaProc
+  $script:agyQuotaProc = $null
+  $script:agyQuotaForcePending = $false
+  if (!$proc) { return }
+  try {
+    if (!$proc.HasExited) { $proc.Kill(); $null = $proc.WaitForExit(500) }
+  } catch [InvalidOperationException] {
+    # The worker exited between HasExited and Kill.
+  } finally { $proc.Dispose() }
+}
+
 function Request-AntigravityQuotaRefresh {
   param(
     [switch]$Force,
     [switch]$Sync
   )
   if ($script:checkOnlyMode) { return $false }
+  if ($script:agyQuotaProc) {
+    try {
+      if (-not $script:agyQuotaProc.HasExited) {
+        if ($Force) { $script:agyQuotaForcePending = $true }
+        if ($Sync) { $null = $script:agyQuotaProc.WaitForExit(3500) }
+        return $true
+      }
+    } catch {}
+    try { $script:agyQuotaProc.Dispose() } catch {}
+    $script:agyQuotaProc = $null
+  }
+
+  $ttlSec = if ($script:agyQuotaLastFetchOk -eq $false) { 15 } else { 60 }
+  if (-not $Force -and -not $script:agyQuotaForcePending -and $script:agyQuotaLastFetchAt -ne [DateTime]::MinValue) {
+    if (([DateTime]::UtcNow - $script:agyQuotaLastFetchAt).TotalSeconds -lt $ttlSec) {
+      return $false
+    }
+  }
+
   $scriptPath = Join-Path $script:appDir 'runtime\agy-quota.mjs'
   if (-not (Test-Path -LiteralPath $scriptPath)) { return $false }
 
@@ -437,26 +528,7 @@ function Request-AntigravityQuotaRefresh {
   }
   if (-not $nodeExe) { return $false }
 
-  if ($script:agyQuotaProc) {
-    try {
-      if (-not $script:agyQuotaProc.HasExited) {
-        if ($Sync) { $null = $script:agyQuotaProc.WaitForExit(3500) }
-        return $true
-      }
-    } catch {}
-    try { $script:agyQuotaProc.Dispose() } catch {}
-    $script:agyQuotaProc = $null
-  }
-
-  $ttlSec = if ($script:agyQuotaLastFetchOk -eq $false) { 15 } else { 60 }
-  if (-not $Force -and $script:agyQuotaLastFetchAt -ne [DateTime]::MinValue) {
-    if (([DateTime]::UtcNow - $script:agyQuotaLastFetchAt).TotalSeconds -lt $ttlSec) {
-      return $false
-    }
-  }
-
   $outPath = Get-AgyStatusPath
-  $script:agyQuotaLastFetchAt = [DateTime]::UtcNow
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = $nodeExe
   $psi.Arguments = "`"$scriptPath`" --out `"$outPath`""
@@ -466,7 +538,11 @@ function Request-AntigravityQuotaRefresh {
   $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
   try {
     $proc = [Diagnostics.Process]::Start($psi)
-    if ($Sync -and $proc) {
+    if (!$proc) { return $false }
+    $script:agyQuotaLastFetchAt = [DateTime]::UtcNow
+    $script:agyQuotaForcePending = $false
+    $script:agyQuotaProc = $proc
+    if ($Sync) {
       $null = $proc.WaitForExit(3500)
       if ($proc.HasExited) {
         $proc.Dispose()
@@ -474,7 +550,6 @@ function Request-AntigravityQuotaRefresh {
         return $true
       }
     }
-    $script:agyQuotaProc = $proc
     return $true
   } catch {
     $script:agyQuotaLastFetchOk = $false
@@ -488,17 +563,9 @@ function Get-AntigravityQuotaStatus {
     [string]$StatusFilePath = $null
   )
   $path = if ($StatusFilePath) { $StatusFilePath } else { Get-AgyStatusPath }
-  if (-not $StatusFilePath -and -not $script:checkOnlyMode) {
-    if (-not (Test-Path -LiteralPath $path) -and -not $script:agyQuotaSyncAttempted) {
-      $script:agyQuotaSyncAttempted = $true
-      $null = Request-AntigravityQuotaRefresh -Force -Sync
-    } else {
-      $null = Request-AntigravityQuotaRefresh
-    }
-  }
-
   $raw = $null
-  if (Test-Path -LiteralPath $path) {
+  $exists = Test-Path -LiteralPath $path
+  if ($exists) {
     try {
       $stamp = [IO.File]::GetLastWriteTimeUtc($path).Ticks
       if ($script:agyQuotaCache -and $stamp -eq $script:agyQuotaFileStamp -and -not $StatusFilePath) {
@@ -513,9 +580,17 @@ function Get-AntigravityQuotaStatus {
     } catch { $raw = $null }
   }
 
+  $groups = @(Get-OrderedAgyGroups $raw.groups $script:agyQuotaOrder)
+  $script:agyQuotaLastFetchOk = $groups.Count -gt 0 -and [bool]$raw.ok -and [bool]$raw.queryOk
+  if (-not $StatusFilePath -and -not $script:checkOnlyMode) {
+    if (!$exists -and !$script:agyQuotaInitialRequested) {
+      $script:agyQuotaInitialRequested = Request-AntigravityQuotaRefresh -Force
+    } else {
+      $null = Request-AntigravityQuotaRefresh
+    }
+  }
   $fallbackNames = Get-DefaultAgyQuotaGroupNames $script:agyQuotaOrder
   if ($null -eq $raw) {
-    $script:agyQuotaLastFetchOk = $false
     $idx = [int]$script:agyQuotaGroupIndex % $fallbackNames.Count
     return [pscustomobject]@{
       provider = 'antigravity'
@@ -533,9 +608,7 @@ function Get-AntigravityQuotaStatus {
     }
   }
 
-  $script:agyQuotaLastFetchOk = [bool]$raw.ok -and [bool]$raw.queryOk
-  $groups = @(Get-OrderedAgyGroups @($raw.groups | Where-Object { $null -ne $_ }) $script:agyQuotaOrder)
-  if ($groups.Count -eq 0 -or -not ($raw.ok -eq $true -and $raw.queryOk -eq $true)) {
+  if ($groups.Count -eq 0 -or $raw.ok -ne $true) {
     $idx = [int]$script:agyQuotaGroupIndex % $fallbackNames.Count
     return [pscustomobject]@{
       provider = 'antigravity'
@@ -576,8 +649,8 @@ function Get-AntigravityQuotaStatus {
     updatedAt = $raw.updatedAt
     observedAt = if ($raw.observedAt) { [long]$raw.observedAt } else { [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() }
     ok = $true
-    queryOk = $true
-    error = $null
+    queryOk = [bool]$raw.queryOk
+    error = $raw.error
     plan = $raw.plan
     planLabel = $raw.planLabel
     groupName = [string]$selectedGroup.displayName
@@ -593,17 +666,22 @@ function Test-WidgetCommandLineMatch {
     [string]$AppDir
   )
   if ([string]::IsNullOrWhiteSpace($CommandLine)) { return $false }
-  if ($CommandLine -match '(?i)(?:^|\s)-(?:c|command|enc|encodedcommand)\b.*-File\b') { return $false }
-  if ($CommandLine -notmatch '(?i)(?:^|\s)-File\s+(?:"([^"]+)"|([^\s"]+))') { return $false }
-  $scriptArg = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
-  if ([string]::IsNullOrWhiteSpace($scriptArg)) { return $false }
+  # Match complete arguments so quoted command text cannot impersonate -File.
+  $argv = [string[]]@([regex]::Matches($CommandLine, '(?:"[^"]*"|[^\s"]+)+') | ForEach-Object { $_.Value.Trim('"').ToLowerInvariant() })
+  foreach ($arg in $argv) {
+    if ($arg.StartsWith('-') -and ('-command'.StartsWith($arg) -or '-encodedcommand'.StartsWith($arg) -or $arg -eq '-ec')) { return $false }
+  }
+  $fileIndex = [Array]::IndexOf($argv, '-file')
+  if ($fileIndex -lt 0 -or $fileIndex + 1 -ge $argv.Count) { return $false }
   try {
-    $resolvedArg = [IO.Path]::GetFullPath($scriptArg.Replace('/', '\'))
-    if ($AppDir) {
-      $expectedWidget = [IO.Path]::GetFullPath((Join-Path $AppDir 'widget.ps1'))
-      return [string]::Equals($resolvedArg, $expectedWidget, [StringComparison]::OrdinalIgnoreCase)
-    }
-    return [string]::Equals([IO.Path]::GetFileName($resolvedArg), 'widget.ps1', [StringComparison]::OrdinalIgnoreCase)
+    $file = [IO.Path]::GetFullPath($argv[$fileIndex + 1])
+    $root = if ($AppDir) { [IO.Path]::GetFullPath($AppDir) } else { [IO.Path]::GetDirectoryName($file) }
+    if ($file -eq (Join-Path $root 'widget.ps1')) { return $true }
+    if (!$AppDir) { $root = [IO.Path]::GetDirectoryName($root) }
+    if ($file -ne (Join-Path $root 'runtime\start-widget.ps1')) { return $false }
+    $widgetIndex = [Array]::IndexOf($argv, '-widgetpath', $fileIndex + 2)
+    if ($widgetIndex -lt 0 -or $widgetIndex + 1 -ge $argv.Count) { return $false }
+    return [IO.Path]::GetFullPath($argv[$widgetIndex + 1]) -eq (Join-Path $root 'widget.ps1')
   } catch {
     return $false
   }
@@ -720,10 +798,9 @@ function Invoke-CatgirlCharacterTap {
     Switch-Scene 'quota'
     return
   }
-  $count = if ($script:status -and $script:status.provider -eq 'antigravity' -and $script:status.allGroups -and @($script:status.allGroups).Count -gt 0) {
-    @($script:status.allGroups).Count
-  } else {
-    [Math]::Max(1, @($script:agyQuotaGroups).Count)
+  $count = 1
+  if ($script:status.ok -and $script:status.provider -eq 'antigravity' -and $script:status.allGroups) {
+    $count = @($script:status.allGroups).Count
   }
   if (($script:agyQuotaGroupIndex + 1) -lt $count) {
     $script:agyQuotaGroupIndex = $script:agyQuotaGroupIndex + 1
@@ -754,8 +831,12 @@ function Toggle-DualCompanionWindow {
   $hasRect = [GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)
   $baseLeft = if ($hasRect) { $rect.Left } elseif ($null -ne $script:desktopLeft) { [int]$script:desktopLeft } else { 900 }
   $baseTop = if ($hasRect) { $rect.Top } elseif ($null -ne $script:desktopTop) { [int]$script:desktopTop } else { 500 }
-  $leftPos = [Math]::Max(20, $baseLeft - 320)
-  $topPos = $baseTop
+  $screen = [Windows.Forms.Screen]::FromPoint([Drawing.Point]::new($baseLeft, $baseTop)).WorkingArea
+  $dpi = Get-WidgetPlacementDpi
+  $width = [int]($script:designWidth * $script:displayScale * $dpi)
+  $height = [int]($script:designHeight * $script:displayScale * $dpi)
+  $leftPos = [Math]::Max($screen.Left, [Math]::Min($baseLeft - 320, $screen.Right - $width))
+  $topPos = [Math]::Max($screen.Top, [Math]::Min($baseTop, $screen.Bottom - $height))
   $compSettings = @{
     layoutVersion = 2
     followHost = $false
@@ -775,8 +856,8 @@ function Toggle-DualCompanionWindow {
   }
   [IO.File]::WriteAllText($companionSettingsPath, ($compSettings | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
   $psi = New-Object Diagnostics.ProcessStartInfo
-  $psi.FileName = 'powershell.exe'
-  $psi.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($script:appDir)\widget.ps1`" -AppDir `"$($script:appDir)`" -CompanionMode"
+  $psi.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $psi.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($script:appDir)\widget.ps1`" -AppDir `"$($script:appDir)`" -CompanionMode"
   $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
   $psi.CreateNoWindow = $true
   $script:companionProcess = [Diagnostics.Process]::Start($psi)
@@ -794,38 +875,28 @@ function Set-CurrentPositionAsAlertPin {
 function Enter-PinnedAlertPosition {
   if (!$script:alertPinEnabled -or $script:savedBeforeAlert) { return }
   $rect = New-Object GptWidgetNative+Rect
-  if ([GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)) {
-    $script:savedBeforeAlert = @{
-      left = $rect.Left
-      top = $rect.Top
-      desktopLeft = $script:desktopLeft
-      desktopTop = $script:desktopTop
-      followHost = $script:followHost
-      topmost = $script:window.Topmost
-    }
-  }
-  $screen = [Windows.Forms.Screen]::FromHandle($script:widgetHandle).WorkingArea
+  if (![GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)) { return }
+  $script:savedBeforeAlert = @{ left = $rect.Left; top = $rect.Top; topmost = $script:window.Topmost }
+  $screen = if ($null -ne $script:alertLeft -and $null -ne $script:alertTop) {
+    [Windows.Forms.Screen]::FromPoint([Drawing.Point]::new($script:alertLeft, $script:alertTop)).WorkingArea
+  } else { [Windows.Forms.Screen]::FromHandle($script:widgetHandle).WorkingArea }
   $dpi = Get-WidgetPlacementDpi
   $w = [int]($script:designWidth * $script:displayScale * $dpi)
   $h = [int]($script:designHeight * $script:displayScale * $dpi)
   $targetX = if ($null -ne $script:alertLeft) { [int]$script:alertLeft } else { [int]($screen.Right - $w - 36) }
   $targetY = if ($null -ne $script:alertTop) { [int]$script:alertTop } else { [int]($screen.Bottom - $h - 36) }
-  $script:followHost = $false
-  $script:desktopLeft = $targetX
-  $script:desktopTop = $targetY
+  $targetX = [Math]::Max($screen.Left, [Math]::Min($targetX, $screen.Right - $w))
+  $targetY = [Math]::Max($screen.Top, [Math]::Min($targetY, $screen.Bottom - $h))
   $script:window.Topmost = $true
-  [GptWidgetNative]::SetWindowPos($script:widgetHandle, [IntPtr](-1), $targetX, $targetY, 0, 0, 0x0015) | Out-Null
+  [GptWidgetNative]::SetWindowPos($script:widgetHandle, [IntPtr](-1), $targetX, $targetY, 0, 0, 0x0011) | Out-Null
 }
 
 function Exit-PinnedAlertPosition {
   if (!$script:savedBeforeAlert) { return }
   $prev = $script:savedBeforeAlert
   $script:savedBeforeAlert = $null
-  $script:followHost = $prev.followHost
-  $script:desktopLeft = $prev.desktopLeft
-  $script:desktopTop = $prev.desktopTop
-  $script:window.Topmost = [bool]$script:desktopTopmost
-  $band = if ($script:desktopTopmost) { [IntPtr](-1) } else { [IntPtr](-2) }
-  [GptWidgetNative]::SetWindowPos($script:widgetHandle, $band, [int]$prev.left, [int]$prev.top, 0, 0, 0x0015) | Out-Null
+  $script:window.Topmost = [bool]$prev.topmost
+  $band = if ($prev.topmost) { [IntPtr](-1) } else { [IntPtr](-2) }
+  [GptWidgetNative]::SetWindowPos($script:widgetHandle, $band, [int]$prev.left, [int]$prev.top, 0, 0, 0x0011) | Out-Null
   $script:lastPosition = $null
 }

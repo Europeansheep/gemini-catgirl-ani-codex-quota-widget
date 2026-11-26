@@ -28,6 +28,7 @@ function Stop-TemporaryCompletion {
   if($state.timer){$state.timer.Stop()}
   try{
     if([CompletionWindowLayer]::IsWindow($script:widgetHandle)){
+      if(Get-Command Exit-PinnedAlertPosition -ErrorAction SilentlyContinue){Exit-PinnedAlertPosition}
       $script:window.Topmost=$state.topmost
       [CompletionWindowLayer]::SetWindowLongPtr($script:widgetHandle,-20,$state.style)|Out-Null
       $owner=if([CompletionWindowLayer]::IsWindow($state.owner)){$state.owner}else{[IntPtr]::Zero}
@@ -41,7 +42,6 @@ function Stop-TemporaryCompletion {
       if($after-eq $script:widgetHandle -or ![CompletionWindowLayer]::IsWindow($after) -or ([CompletionWindowLayer]::GetWindowLongPtr($after,-20).ToInt64()-band 8)-ne ($state.style.ToInt64()-band 8)){$after=[IntPtr]::Zero}
       [CompletionWindowLayer]::SetWindowPos($script:widgetHandle,$after,0,0,0,0,0x213)|Out-Null
       [CompletionWindowLayer]::SetWindowLongPtr($script:widgetHandle,-8,$owner)|Out-Null
-      if(Get-Command Exit-PinnedAlertPosition -ErrorAction SilentlyContinue){Exit-PinnedAlertPosition}
     }
   }catch{}
   $script:lastPosition=$null;$script:attachedHost=[IntPtr]::Zero
@@ -69,12 +69,12 @@ function Start-TemporaryCompletion {
         $active=(!$script:alertPinEnabled) -and (Test-WidgetCompletionHostForeground)
         $foreground=[CompletionWindowLayer]::GetForegroundWindow()
         $leftFullscreen=$script:completionTemporary.fullscreen -and ($foreground-ne $script:completionTemporary.foreground -or !(Test-CompletionFullscreen $foreground))
-        if($active -or $leftFullscreen){Dismiss-CompletionNotification;if(!$script:collapsed){Hide-Quota -KeepCompletion}}
+        if($active -or $leftFullscreen){Complete-DisplayedNotification}
         # An error while opening the scene must never leave a topmost
         # click-through reminder layer pinned on screen. This independent
         # deadline works even when sceneDeadline was never set.
-        elseif($now-ge $script:completionTemporary.expiresAt){Hide-Quota}
-        elseif($script:sceneDeadline-gt 0 -and $now-ge $script:sceneDeadline){Hide-Quota}
+        elseif($now-ge $script:completionTemporary.expiresAt){Complete-DisplayedNotification}
+        elseif($script:sceneDeadline-gt 0 -and $now-ge $script:sceneDeadline){Complete-DisplayedNotification}
       }catch{try{Stop-TemporaryCompletion}catch{}}
     })
     $script:completionTemporary.timer=$timer;$timer.Start();return $true
@@ -114,13 +114,54 @@ function Initialize-CompletionNotificationState($Settings=$null) {
   $script:completionNotificationsEnabled=($Settings.taskCompletionBubble-is [bool] -and $Settings.taskCompletionBubble)
   $script:completionPending=$false;$script:completionProcess=$null;$script:completionRetryAfter=0
   $script:completionReceived=0;$script:completionDisplayCount=0;$script:completionLastError=$null
+  $script:completionPendingSources = [Collections.Generic.Queue[string]]::new()
+  $script:lastCompletionSource = $null
+  $script:completionQueueDeadline = 0
   $script:completionAcknowledgedAt=0;$script:completionTemporary=$null
 }
-function Clear-CompletionNotifications {$script:completionPending=$false;[GptCompletionMonitorOutput]::Clear()}
+function Set-CompletionQueueDeadline {
+  # When another engine is waiting, the notification tick handles expiry so
+  # the generic scene timeout cannot acknowledge both reminders together.
+  if ($script:completionPendingSources.Count -gt 1 -and !$script:completionTemporary -and
+      !$script:collapsed -and $script:bubbleMode -eq 'completion' -and $script:sceneDeadline -gt 0) {
+    $script:completionQueueDeadline = $script:sceneDeadline
+    $script:sceneDeadline = 0
+  }
+}
+function Add-PendingCompletionSource([string]$Source, [int]$Count = 1) {
+  if (!$script:completionNotificationsEnabled -or $Count -le 0) { return }
+  $script:completionReceived += $Count
+  if (!$script:completionPendingSources.Contains($Source)) { $script:completionPendingSources.Enqueue($Source) }
+  $script:lastCompletionSource = $script:completionPendingSources.Peek()
+  $script:completionPending = $true
+  Set-CompletionQueueDeadline
+}
+function Reset-CompletionQueue {
+  $script:completionPendingSources.Clear()
+  $script:completionPending = $false
+  $script:lastCompletionSource = $null
+  $script:completionQueueDeadline = 0
+}
+function Clear-CompletionNotifications {
+  Reset-CompletionQueue
+  [GptCompletionMonitorOutput]::Clear()
+}
+function Complete-DisplayedNotification {
+  if ($script:completionPendingSources.Count -le 1) {
+    Dismiss-CompletionNotification
+  } else {
+    Stop-TemporaryCompletion
+    $null = $script:completionPendingSources.Dequeue()
+    $script:lastCompletionSource = $script:completionPendingSources.Peek()
+    $script:completionQueueDeadline = 0
+  }
+  if (!$script:collapsed) { Hide-Quota -KeepCompletion }
+}
 function Dismiss-CompletionNotification {
   Stop-TemporaryCompletion
   $script:completionAcknowledgedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  $script:completionPending=$false;Reset-WidgetAutoQuoteSchedule
+  Reset-CompletionQueue
+  Reset-WidgetAutoQuoteSchedule
 }
 
 function Start-CompletionMonitor {
@@ -159,6 +200,7 @@ function Start-CompletionMonitor {
 }
 function Stop-CompletionMonitor {
   Stop-TemporaryCompletion
+  if ($script:runtimeClosed -and (Get-Command Stop-AntigravityQuotaProcess -ErrorAction SilentlyContinue)) { Stop-AntigravityQuotaProcess }
   [GptCompletionMonitorOutput]::Clear()
   if(!$script:completionProcess){return}
   try{
@@ -186,7 +228,7 @@ function Receive-CompletionMonitorLine([string]$Line) {
     $event=$Line|ConvertFrom-Json
     if($event.type-ne 'completion' -or $event.sessionId-isnot [string] -or $event.turnId-isnot [string] -or !$event.sessionId -or !$event.turnId){return}
     if($null-eq $event.endedAt -or [double]$event.endedAt-lt $script:completionAcknowledgedAt){return}
-    $script:completionReceived++;$script:completionPending=$true;$script:lastCompletionSource='codex'
+    Add-PendingCompletionSource 'codex'
   }catch{}
 }
 function Read-CompletionMonitorOutput {
@@ -199,6 +241,7 @@ function Test-CompletionDisplayAllowed([bool]$Visible) {
   return $Visible -and $script:window.IsVisible -and ![bool]$script:drag -and !$script:context.IsOpen -and !$script:settingsSizePreview -and !(Test-WidgetUpdateEditor) -and (Test-WidgetCompletionForeground)
 }
 function Pause-CompletionNotification {
+  $script:completionQueueDeadline = 0
   Stop-TemporaryCompletion
   if(!$script:collapsed -and $script:bubbleMode-eq 'completion'){Hide-Quota -KeepCompletion}
 }
@@ -217,6 +260,10 @@ function Tick-CompletionNotifications([bool]$Visible) {
       if($script:bubbleMode-eq 'completion'){Pause-CompletionNotification};return
     }
   }
+  if ($script:completionQueueDeadline -gt 0 -and [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $script:completionQueueDeadline) {
+    Complete-DisplayedNotification
+    return
+  }
   if(!$script:completionPending -or !$script:collapsed -or ($script:closeTimer -and $script:closeTimer.IsEnabled)){return}
   if($script:lastCompletionSource -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
     try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
@@ -225,6 +272,7 @@ function Tick-CompletionNotifications([bool]$Visible) {
   }
   if(($script:alertPinEnabled -or !$foreground) -and !(Start-TemporaryCompletion)){return}
   Open-WidgetBubble 'completion';$script:completionDisplayCount++
+  Set-CompletionQueueDeadline
 }
 function Get-CompletionNotificationStatus {
   $monitorPid=0

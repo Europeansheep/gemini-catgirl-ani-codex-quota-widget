@@ -5,6 +5,7 @@ $appDir = Split-Path $PSScriptRoot -Parent
 $script:appDir = $appDir
 
 . (Join-Path $appDir 'runtime\ani-bridge.ps1')
+. (Join-Path $appDir 'runtime\completion-notifications.ps1')
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $appDir 'runtime\characters.ps1'), [Text.UTF8Encoding]::new($false))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $appDir 'runtime\quote-layout.ps1'), [Text.UTF8Encoding]::new($false))))
 Initialize-WidgetQuoteLayouts $appDir
@@ -30,10 +31,7 @@ function Write-JsonLines([string]$Path, $Rows) {
 
 function Reset-BridgeTestState {
   Initialize-AniBridgeState $null
-  $script:completionNotificationsEnabled = $true
-  $script:completionReceived = 0
-  $script:completionPending = $false
-  $script:lastCompletionSource = $null
+  Initialize-CompletionNotificationState @{ taskCompletionBubble = $true }
 }
 
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('ani-bridge-test-' + [Guid]::NewGuid().ToString('N'))
@@ -193,6 +191,71 @@ try {
   Assert-Equal $res5Cache.total7dTurns 2 'Cached scan preserves 7d count'
   Write-Output 'PASS: Case 5 (7d filter, transcript mtime over parent dir mtime, incremental cache)'
 
+  Reset-BridgeTestState
+  $brain = Join-Path $testRoot 'models'
+  $log = Join-Path $brain 'main\.system_generated\logs\transcript.jsonl'
+  Write-JsonLines $log @(
+    @{ type = 'USER_INPUT'; content = 'Changed `Model Selection` from Auto to Gemini 3.8 Flash. More info.' },
+    @{ type = 'PLANNER_RESPONSE'; status = 'DONE' }
+  )
+  $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  Assert-Equal $res.currentModel 'Gemini 3.8 Flash' 'Decimal model name retained'
+  $oldTurns = $script:agyTranscriptCache.main.userTurns
+  $offset = $script:agyTranscriptCache.main.byteOffset
+  $writer = [IO.File]::Open($log, 'Append', 'Write', [IO.FileShare]::ReadWrite)
+  try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes('{"type":"PLANNER_RESPONSE","status":"DONE","model":"Pro')
+    $writer.Write($bytes, 0, $bytes.Length); $writer.Flush()
+    $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+    Assert-Equal $script:agyTranscriptCache.main.byteOffset $offset 'Partial row checkpoint stays on its first byte'
+    Assert-Equal $res.newCompletions 0 'Partial planner response is pending'
+    $bytes = [Text.Encoding]::UTF8.GetBytes((' 模型"}', '{"type":"USER_INPUT"}', '') -join [Environment]::NewLine)
+    $writer.Write($bytes, 0, $bytes.Length); $writer.Flush()
+    $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  } finally { $writer.Dispose() }
+  Assert-True ([object]::ReferenceEquals($oldTurns, $script:agyTranscriptCache.main.userTurns)) 'Append extends the parsed turns in place'
+  Assert-Equal $res.newCompletions 1 'Completed suffix is observed only once'
+  Assert-Equal $res.currentModel 'Pro 模型' 'Top-level planner model applies to subsequent turns'
+  foreach ($name in @('Gemini 3.8 Flash', 'Pro 模型')) {
+    $stat = $res.models | Where-Object { $_.name -eq $name }
+    Assert-Equal $stat.turns5h 1 "Historical input retains $name"
+    Assert-Equal $stat.steps5h 1 "Historical planner row retains $name"
+  }
+  $child = Join-Path $brain 'child\.system_generated\logs\transcript.jsonl'
+  Write-JsonLines $child @(@{ type = 'SYSTEM_MESSAGE' }, @{ type = 'PLANNER_RESPONSE'; status = 'DONE'; model = 'Child' })
+  [IO.File]::SetLastWriteTimeUtc($child, [DateTime]::UtcNow.AddSeconds(1))
+  $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  Assert-True $script:agyTranscriptCache.child.isSubagent 'Transcript without user inputs is a subagent'
+  Assert-Equal $res.newCompletions 0 'Subagent completion excluded'
+  Assert-Equal $res.currentModel 'Pro 模型' 'Newest subagent does not replace the active model'
+  Assert-Equal $res.total5hSteps 2 'Subagent planner steps excluded'
+  Write-JsonLines $log @(@{ type = 'USER_INPUT'; content = ('replacement ' * 60) })
+  $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  Assert-Equal $res.total5hTurns 1 'Longer replacement discards old rows'
+  Assert-Equal $res.currentModel 'Gemini (Default)' 'Replacement discards previous model'
+  $longRow = @{ type = 'USER_INPUT'; content = ('padding' * 10000) }
+  Write-JsonLines $log @($longRow, @{ type = 'USER_INPUT' }, $longRow)
+  $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  Assert-Equal $res.total5hTurns 3 'All three inputs are observed'
+  Write-JsonLines $log @($longRow, @{ type = 'OTHER_TYPE' }, $longRow, @{ type = 'GENERIC' })
+  $res = Get-AntigravityDynamicStatus -BrainDir $brain -Force
+  Assert-Equal $res.total5hTurns 2 'Interior rewrite plus append invalidates parsed history'
+  Receive-CompletionMonitorLine '{"type":"completion","sessionId":"fixture","turnId":"one","endedAt":1}'
+  Assert-Equal $script:lastCompletionSource 'antigravity' 'Codex arrival preserves Antigravity reminder'
+  Assert-Equal ($script:completionPendingSources.ToArray() -join ',') 'antigravity,codex' 'Both engines retain their position'
+
+  $install = Join-Path $testRoot 'app with spaces'
+  $direct = 'powershell -STA -File "' + $install + '\widget.ps1"'
+  $wrapped = 'powershell -File "' + $install + '\runtime\start-widget.ps1" -WidgetPath "' + $install + '\widget.ps1"'
+  foreach ($command in @($direct, $wrapped)) {
+    Assert-True (Test-WidgetCommandLineMatch $command $install) 'Recognized widget process'
+    Assert-True (!(Test-WidgetCommandLineMatch $command $testRoot)) 'Wrong installation rejected'
+  }
+  Assert-True (!(Test-WidgetCommandLineMatch ($wrapped.Replace('-WidgetPath "', '-WidgetPath "C:\other\')) $install)) 'Foreign WidgetPath rejected'
+  foreach ($option in @('-Command','-EncodedCommand')) {
+    Assert-True (!(Test-WidgetCommandLineMatch ("powershell $option " + $direct) $install)) 'Command mode rejected'
+  }
+
   # ------------------------------------------------------------------
   # Case 6: Real Antigravity quota rendering, single-window collapse,
   # 0% bar=0, failure state, and Codex <-> Gemini tooltip isolation
@@ -253,6 +316,17 @@ try {
   [IO.File]::WriteAllText($mockAgyPath, ($mockAgy | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
 
   # Prevent actual node spawn in unit test
+  $refreshQuota = ${function:Request-AntigravityQuotaRefresh}
+  & {
+    $script:config = @{ dataDir = (Join-Path $testRoot 'not-populated') }
+    function Request-AntigravityQuotaRefresh([switch]$Force, [switch]$Sync) {
+      Assert-True ($Force -and !$Sync) 'Missing snapshot schedules a forced asynchronous request'
+      return $true
+    }
+    $missing = Get-AntigravityQuotaStatus
+    Assert-True ($script:agyQuotaInitialRequested -and !$missing.ok) 'First read returns before quota is available'
+  }
+  $script:config = @{ dataDir = $script:dataDir; nodePath = $null }
   function Request-AntigravityQuotaRefresh { param([switch]$Force, [switch]$Sync) return $false }
 
   # 6a: Dual-window Gemini Models
@@ -260,7 +334,6 @@ try {
   $script:characterId = 'gemini-cat'
   $script:agyQuotaOrder = 'gemini-first'
   $script:agyQuotaGroupIndex = 0
-  $script:agyQuotaSyncAttempted = $true
   Update-Quota
   Assert-Equal $script:ui.Header.Text 'ANI · Gemini Models' '6a Header reflects Gemini Models'
   Assert-Equal $script:ui.ShortRow.Visibility ([Windows.Visibility]::Visible) '6a ShortRow visible'
@@ -270,6 +343,33 @@ try {
   Assert-True ([Math]::Abs($script:ui.ShortBar.Width - (184 * 93.7 / 100.0)) -lt 0.5) '6a Proportional ShortBar width'
   Assert-True ($script:bubbleTooltipText.Text.Contains('近期對話統計（非額度）')) '6a Tooltip marks activity stats as non-quota'
   Assert-True ($script:bubbleTooltipText.Text.Contains('Gemini 4 Argon：每週 0%')) '6a Tooltip includes other Antigravity groups'
+
+  $stale = $mockAgy.Clone()
+  $stale.queryOk = $false; $stale.error = 'offline'
+  [IO.File]::WriteAllText($mockAgyPath, ($stale | ConvertTo-Json -Depth 8))
+  $script:agyQuotaCache = $null
+  Update-Quota
+  Assert-Equal $script:ui.ShortLeft.Text '93.7%' 'Stale snapshot keeps its quota bar'
+  Assert-True ($script:status.ok -and !$script:status.queryOk -and !$script:agyQuotaLastFetchOk) 'Stale snapshot requests a shorter retry'
+  Assert-Equal $script:status.error 'offline' 'Stale snapshot preserves refresh error'
+  # A local executable with no network behavior stands in for the refresh worker.
+  $script:config.nodePath = Join-Path $env:WINDIR 'System32\where.exe'
+  $script:agyQuotaLastFetchAt = [DateTime]::UtcNow.AddSeconds(-12)
+  Assert-True (!(& $refreshQuota)) 'Stale retry waits for 15 seconds'
+  $script:agyQuotaLastFetchAt = [DateTime]::UtcNow.AddSeconds(-16)
+  Assert-True (& $refreshQuota -Sync) 'Stale retry starts after 15 seconds'
+  # Simulate a forced request during an active fetch, followed by its exit.
+  $worker = [pscustomobject]@{ HasExited = $false }
+  $worker | Add-Member ScriptMethod Dispose {}
+  $script:agyQuotaProc = $worker
+  Assert-True (& $refreshQuota -Force) 'A force request while busy is accepted'
+  Assert-True $script:agyQuotaForcePending 'Busy worker retains the force request'
+  $worker.HasExited = $true
+  Assert-True (& $refreshQuota -Sync) 'Queued force bypasses the recent retry timestamp'
+  Assert-True (!$script:agyQuotaForcePending) 'Successful launch consumes the queued request'
+  $script:config.nodePath = $null
+  [IO.File]::WriteAllText($mockAgyPath, ($mockAgy | ConvertTo-Json -Depth 8))
+  $script:agyQuotaCache = $null
 
   # 6b + 6c (0% bar width = 0, single window Argon collapses ShortRow without fabricating 5h)
   $script:agyQuotaGroupIndex = 1
@@ -462,6 +562,49 @@ try {
   Assert-Equal $script:ui.Header.Text 'ANI · Claude & GPT' 'Case 8 gemini-first puts Claude & GPT at Priority 3'
   Write-Output 'PASS: Case 8 (priority order selector, open-reset, body click infinite loop & bubble collapse)'
 
+  foreach ($order in @('argon-first','gemini-first')) {
+    $groups = @(Get-OrderedAgyGroups @($expAgy.groups[2], $expAgy.groups[1]) $order)
+    Assert-Equal ($groups.displayName -join ',') 'Gemini Models,Claude and GPT models' 'Two groups retain their order'
+  }
+  foreach ($status in @($null, @{ ok = $false; allGroups = $expAgy.groups }, @{ ok = $true; allGroups = @() })) {
+    $script:status = $status
+    $script:bubbleMode = 'quota'; $script:agyQuotaGroupIndex = 0
+    Invoke-CatgirlCharacterTap
+    Assert-Equal $script:bubbleMode 'quote' 'Empty or unavailable quota immediately advances to quote'
+  }
+
+  Add-Type -AssemblyName System.Windows.Forms
+  $native = $ast.Find({ param($node)
+    $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-Type' -and
+      $node.Extent.Text.Contains('class GptWidgetNative')
+  }, $true)
+  . ([ScriptBlock]::Create($native.Extent.Text))
+  $script:widgetHandle = [Windows.Interop.WindowInteropHelper]::new($script:window).EnsureHandle()
+  $before = New-Object GptWidgetNative+Rect
+  Assert-True ([GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$before)) 'Fixture has a window rectangle'
+  function Get-WidgetPlacementDpi { 1 }
+  $script:designWidth = $before.Right - $before.Left
+  $script:designHeight = $before.Bottom - $before.Top
+  $script:displayScale = 1
+  $script:alertPinEnabled = $true
+  $script:followHost = $true; $script:desktopLeft = 47; $script:desktopTop = 83
+  $script:desktopTopmost = $true; $script:window.Topmost = $false
+  $script:alertLeft = 100000; $script:alertTop = 100000
+  $area = [Windows.Forms.Screen]::FromPoint([Drawing.Point]::new(100000, 100000)).WorkingArea
+  Enter-PinnedAlertPosition
+  $rect = New-Object GptWidgetNative+Rect
+  $null = [GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)
+  Assert-Equal $rect.Left ([Math]::Max($area.Left, $area.Right - $script:designWidth)) 'Pinned X clamped to selected monitor'
+  Assert-Equal $rect.Top ([Math]::Max($area.Top, $area.Bottom - $script:designHeight)) 'Pinned Y clamped to selected monitor'
+  Assert-True ($script:followHost -and $script:desktopLeft -eq 47 -and $script:desktopTop -eq 83) 'Pin leaves placement settings intact'
+  $script:desktopLeft = 99
+  Exit-PinnedAlertPosition
+  $null = [GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)
+  Assert-Equal $rect.Left $before.Left 'Previous X restored'
+  Assert-Equal $rect.Top $before.Top 'Previous Y restored'
+  Assert-True (!$script:window.Topmost -and $script:desktopTopmost) 'Actual prior Topmost restored'
+  Assert-Equal $script:desktopLeft 99 'Unpin preserves settings changed during the alert'
+  $script:window.Close()
   Write-Output 'ALL ANI-BRIDGE REGRESSION TESTS PASSED'
 } finally {
   if (Test-Path -LiteralPath $testRoot) {

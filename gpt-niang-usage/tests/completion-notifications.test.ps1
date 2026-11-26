@@ -167,11 +167,36 @@ try{
   Emit 'dismiss';Tick-CompletionNotifications $true;Next-Bubble
   Assert ($script:collapsed -and !$script:completionPending) 'Clicking the reminder consumes it'
   Drain-Wpf 550
+  Emit 'codex-first';Tick-CompletionNotifications $true
+  Add-PendingCompletionSource 'antigravity' 2
+  Emit 'another-codex'
+  Assert (($script:completionPendingSources.ToArray() -join ',') -eq 'codex,antigravity') 'Sources coalesce in arrival order'
+  Assert ($script:lastCompletionSource -eq 'codex') 'Later arrivals preserve the displayed source'
+  $script:completionQueueDeadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  Tick-CompletionNotifications $true
+  Assert ($script:collapsed -and $script:completionPending -and $script:lastCompletionSource -eq 'antigravity') 'Natural expiry preserves next engine'
+  Drain-Wpf 550
+  Tick-CompletionNotifications $true
+  Assert ($script:ui.QuoteText.Tag -ceq "Antigravity`n有回覆已結束") 'Next engine receives its own visible reminder'
+  Emit 'while-ani-visible'
+  Next-Bubble
+  Assert (!$script:completionPending -and !$script:completionPendingSources.Count) 'Manual dismissal acknowledges every pending source'
+  Drain-Wpf 550
   Emit 'disable-on-manual';Show-Quota;Set-CompletionNotificationEnabled $false
   Assert (!$script:collapsed -and $script:bubbleMode-eq 'quota' -and !$script:completionPending) 'Disabling clears pending state without closing manual content'
   Emit 'while-off'
   Assert (!$script:completionPending) 'Off state ignores late protocol data'
   Assert ((Get-CompletionNotificationStatus).monitorPid-eq 0) 'WPF state checks do not leave a child process'
+  $script:widgetHandle = [Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+  $script:window.Topmost = $false
+  $script:completionTemporary = @{
+    style = [CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle, -20)
+    topmost = $false; owner = [IntPtr]::Zero; previous = [IntPtr]::Zero; visible = $true
+  }
+  $script:unpinRan = $false
+  function Exit-PinnedAlertPosition { $script:unpinRan = $true; $script:window.Topmost = $true }
+  Stop-TemporaryCompletion
+  Assert ($script:unpinRan -and !$script:window.Topmost) 'Saved reminder layer is restored after leaving the pinned position'
   Write-Output ('PASS: '+$script:checks+' completion WPF checks: coalescing, manual priority, interaction guards, foreground pause, five-second animation, dismissal and auto-quote rescheduling')
 }finally{
   foreach($timer in @($script:sceneTimer,$script:resetPhaseTimer,$script:closeTimer)){if($timer){$timer.Stop()}}

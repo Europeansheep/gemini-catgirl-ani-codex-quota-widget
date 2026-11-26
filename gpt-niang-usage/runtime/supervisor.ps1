@@ -22,8 +22,15 @@ public static class GptWidgetSupervisorNative {
  [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr h,int attribute,out uint value,int size);
  public static bool MainWindowStyle(long style,long extended){return (extended&0x80)==0&&(extended&0x08000000)==0&&(extended&0x40000)!=0&&(style&0x10000)!=0;}
  public static int ProcessId(IntPtr h){uint value;GetWindowThreadProcessId(h,out value);return (int)value;}
- static bool CodexProcess(Process process){
+ static bool HostProcess(Process process){
   if(process.SessionId!=Session)return false;
+  if(process.ProcessName.Equals("Antigravity",StringComparison.OrdinalIgnoreCase)){
+   string path=process.MainModule.FileName;
+   return path.EndsWith("\\Programs\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+          path.EndsWith("\\Program Files\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+          path.EndsWith("\\Program Files (x86)\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+          path.EndsWith("\\AppData\\Local\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase);
+  }
   if(!process.ProcessName.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase)&&!process.ProcessName.Equals("Codex",StringComparison.OrdinalIgnoreCase))return false;
   string file=process.MainModule.FileName;
   return file.IndexOf("\\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)>=0||file.IndexOf("\\OpenAI\\Codex\\",StringComparison.OrdinalIgnoreCase)>=0;
@@ -34,7 +41,7 @@ public static class GptWidgetSupervisorNative {
    var text=new StringBuilder(256);GetWindowText(h,text,256);if(text.Length==0)return null;
    var cls=new StringBuilder(128);GetClassName(h,cls,128);if(cls.ToString()!="Chrome_WidgetWin_1")return null;
    using(var process=Process.GetProcessById(ProcessId(h))){
-    if(!CodexProcess(process))return null;
+    if(!HostProcess(process))return null;
     uint cloaked;bool visible=IsWindowVisible(h)&&!IsIconic(h)&&(DwmGetWindowAttribute(h,14,out cloaked,4)!=0||cloaked==0);
     return new GptWidgetSupervisorHost{handle=h.ToInt64(),pid=process.Id,started=process.StartTime.ToUniversalTime().Ticks,visible=visible};
    }

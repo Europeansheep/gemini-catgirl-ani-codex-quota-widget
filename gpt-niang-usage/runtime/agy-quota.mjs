@@ -20,22 +20,23 @@ function toGroupId(displayName, index) {
 
 function normalizeWindow(bucket) {
   if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return null;
-  const rawFraction = bucket.remainingFraction;
+  const rawFraction = bucket.remainingFraction ?? bucket.remaining_fraction;
   let f = NaN;
   if (typeof rawFraction === 'number') {
     f = rawFraction;
   } else if (typeof rawFraction === 'string') {
     const trimmed = rawFraction.trim();
-    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    if (trimmed) {
       f = Number(trimmed);
     }
   }
   if (!Number.isFinite(f) || f < 0 || f > 1) return null;
 
   const winType = String(bucket.window || '').trim().toLowerCase();
-  const bucketId = String(bucket.bucketId || '').trim();
+  const bucketId = String(bucket.bucketId ?? bucket.id ?? '').trim();
+  const displayName = bucket.displayName ?? bucket.name;
   let id = bucketId || winType || 'custom';
-  let label = String(bucket.displayName || bucket.window || '配額').trim();
+  let label = String(displayName || bucket.window || '配額').trim();
   let minutes = null;
 
   if (winType === '5h' || /5h$/i.test(bucketId)) {
@@ -48,13 +49,14 @@ function normalizeWindow(bucket) {
     minutes = 10080;
   } else if (winType === 'daily' || winType === '24h' || /(?:daily|24h)$/i.test(bucketId)) {
     id = 'daily';
-    label = String(bucket.displayName || '每日').trim();
+    label = String(displayName || '每日').trim();
     minutes = 1440;
   }
 
   let resetsAt = null;
-  if (typeof bucket.resetTime === 'string' && bucket.resetTime.trim()) {
-    const parsedMs = Date.parse(bucket.resetTime.trim());
+  const resetTime = bucket.resetTime ?? bucket.reset_time;
+  if (typeof resetTime === 'string' && resetTime.trim()) {
+    const parsedMs = Date.parse(resetTime.trim());
     if (Number.isFinite(parsedMs) && parsedMs > 0) {
       resetsAt = Math.floor(parsedMs / 1000);
     }
@@ -67,16 +69,15 @@ function normalizeWindow(bucket) {
 }
 
 export function normalizeQuotaResponse(quotaSummary, userStatus = null, nowMs = Date.now()) {
-  const rawGroups = Array.isArray(quotaSummary?.response?.groups)
-    ? quotaSummary.response.groups
-    : Array.isArray(quotaSummary?.groups)
-      ? quotaSummary.groups
-      : null;
+  const rawGroups = [quotaSummary?.command?.data?.groups, quotaSummary?.data?.groups,
+    quotaSummary?.response?.groups, quotaSummary?.groups].find(Array.isArray);
+  const cliFailed = (quotaSummary?.command || quotaSummary?.data) &&
+    Object.hasOwn(quotaSummary, 'status') && String(quotaSummary.status).toUpperCase() !== 'SUCCESS';
 
   const rawPlan = userStatus?.userStatus?.planStatus?.planInfo?.planName;
   const plan = typeof rawPlan === 'string' && rawPlan.trim() ? rawPlan.trim() : null;
 
-  if (!rawGroups) {
+  if (!rawGroups || cliFailed) {
     return {
       provider: 'antigravity',
       updatedAt: new Date(nowMs).toISOString(),
@@ -94,8 +95,9 @@ export function normalizeQuotaResponse(quotaSummary, userStatus = null, nowMs = 
   for (let i = 0; i < rawGroups.length; i++) {
     const g = rawGroups[i];
     if (!g || typeof g !== 'object') continue;
-    const displayName = typeof g.displayName === 'string' && g.displayName.trim()
-      ? g.displayName.trim()
+    const name = g.displayName ?? g.name;
+    const displayName = typeof name === 'string' && name.trim()
+      ? name.trim()
       : `Model Group ${i + 1}`;
     const description = typeof g.description === 'string' ? g.description.trim() : '';
     const buckets = Array.isArray(g.buckets) ? g.buckets : [];
@@ -198,22 +200,35 @@ async function postLanguageServer(port, csrf, method) {
   }
 }
 
-export async function fetchAntigravityQuota() {
-  const nowMs = Date.now();
-  const servers = await discoverWindowsServers();
-  if (!servers.length) {
-    return {
-      provider: 'antigravity',
-      updatedAt: new Date(nowMs).toISOString(),
-      observedAt: nowMs,
-      ok: false,
-      queryOk: false,
-      error: '無法連線至 Antigravity 語言伺服器',
-      plan: null,
-      planLabel: null,
-      groups: []
-    };
+export function resolveAgyCliPath(options = {}) {
+  if (options.agyPath) return options.agyPath;
+  if (process.env.AGY_CLI_PATH) return process.env.AGY_CLI_PATH;
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+    const installed = path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
+    if (fs.existsSync(installed)) return installed;
   }
+  return process.platform === 'win32' ? 'agy.exe' : 'agy';
+}
+
+export async function fetchQuotaViaCli(options = {}) {
+  const run = options.execFile ?? execFile;
+  const stdout = await new Promise((resolve, reject) => {
+    run(resolveAgyCliPath(options), ['-p', '/quota', '--output-format', 'json'],
+      { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+      (err, output) => err ? reject(err) : resolve(output));
+  });
+  return normalizeQuotaResponse(JSON.parse(stdout.trim()));
+}
+
+export async function fetchAntigravityQuota(options = {}) {
+  try {
+    const snapshot = await (options.fetchQuotaViaCli ?? fetchQuotaViaCli)(options);
+    if (snapshot.ok && snapshot.queryOk) return snapshot;
+  } catch {
+    // Older installations may only expose the language server.
+  }
+  const servers = await (options.discoverWindowsServers ?? discoverWindowsServers)();
+  const post = options.postLanguageServer ?? postLanguageServer;
 
   for (const srv of servers) {
     const csrf = typeof srv?.csrf === 'string' ? srv.csrf : '';
@@ -222,13 +237,14 @@ export async function fetchAntigravityQuota() {
     for (const rawPort of ports) {
       const port = Number(rawPort);
       if (!Number.isInteger(port) || port <= 0 || port > 65535) continue;
-      const quotaSummary = await postLanguageServer(port, csrf, 'RetrieveUserQuotaSummary');
+      const quotaSummary = await post(port, csrf, 'RetrieveUserQuotaSummary');
       if (!quotaSummary || (!quotaSummary.response?.groups && !quotaSummary.groups)) continue;
-      const userStatus = await postLanguageServer(port, csrf, 'GetUserStatus');
+      const userStatus = await post(port, csrf, 'GetUserStatus');
       return normalizeQuotaResponse(quotaSummary, userStatus, Date.now());
     }
   }
 
+  const nowMs = Date.now();
   return {
     provider: 'antigravity',
     updatedAt: new Date(nowMs).toISOString(),
@@ -240,6 +256,14 @@ export async function fetchAntigravityQuota() {
     planLabel: null,
     groups: []
   };
+}
+
+export function mergeQuotaSnapshot(previous, next, nowMs = Date.now()) {
+  if (!next.ok && previous?.ok && Array.isArray(previous.groups) && previous.groups.length) {
+    return { ...previous, updatedAt: new Date(nowMs).toISOString(), checkedAt: nowMs,
+      ok: true, queryOk: false, stale: true, error: next.error || '無法更新 Antigravity 額度' };
+  }
+  return { ...next, stale: false, checkedAt: nowMs };
 }
 
 export function writeAtomicJson(targetPath, data) {
@@ -272,7 +296,14 @@ if (isMain) {
   const { outPath } = parseCliArgs(process.argv.slice(2));
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const resolvedOut = outPath ? path.resolve(outPath) : path.join(rootDir, 'state', 'agy-status.json');
-  const snapshot = await fetchAntigravityQuota();
+  const next = await fetchAntigravityQuota();
+  let previous = null;
+  try {
+    previous = JSON.parse(fs.readFileSync(resolvedOut, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT' && !(err instanceof SyntaxError)) throw err;
+  }
+  const snapshot = mergeQuotaSnapshot(previous, next);
   writeAtomicJson(resolvedOut, snapshot);
   process.stdout.write(JSON.stringify({
     ok: snapshot.ok,

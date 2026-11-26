@@ -1,6 +1,27 @@
 ﻿param([switch]$Restart)
 
-$ErrorActionPreference = 'SilentlyContinue'
+$ErrorActionPreference = 'Stop'
+
+function Write-MirrorFile([string]$Path, [string]$Content, [switch]$CreateOnly) {
+  $temp = $Path + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
+  try {
+    [IO.File]::WriteAllText($temp, $Content, [Text.UTF8Encoding]::new($false))
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+      try {
+        if ([IO.File]::Exists($Path)) {
+          if ($CreateOnly) { return }
+          [IO.File]::Replace($temp, $Path, [Management.Automation.Language.NullString]::Value)
+        } else {
+          [IO.File]::Move($temp, $Path)
+        }
+        return
+      } catch [IO.IOException] {
+        if ($attempt -eq 2) { throw }
+      }
+    }
+  } finally { [IO.File]::Delete($temp) }
+}
+
 $appDir = Split-Path $PSScriptRoot -Parent
 $mirrorStateDir = Join-Path $appDir 'state'
 New-Item -ItemType Directory -Path $mirrorStateDir -Force | Out-Null
@@ -32,7 +53,7 @@ if ($existingCfg -and $existingCfg.codexPath -and (Test-Path -LiteralPath ([stri
   $codexCmd = Get-Command 'codex.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($codexCmd) { $codexPath = $codexCmd.Source }
   if (-not $codexPath) {
-    $codexCandidates = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin') -Filter 'codex.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+    $codexCandidates = Get-ChildItem -LiteralPath (Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin') -Filter 'codex.exe' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
     if ($codexCandidates) { $codexPath = $codexCandidates.FullName }
   }
 }
@@ -53,7 +74,7 @@ $expectedCfg = [ordered]@{
   dataDir = $mirrorStateDir
   appDir = $appDir
 }
-[IO.File]::WriteAllText($installFile, ($expectedCfg | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+Write-MirrorFile $installFile ($expectedCfg | ConvertTo-Json -Depth 5)
 
 $mcpServerObj = [ordered]@{
   mcpServers = [ordered]@{
@@ -63,7 +84,7 @@ $mcpServerObj = [ordered]@{
     }
   }
 }
-[IO.File]::WriteAllText($mcpFile, ($mcpServerObj | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+Write-MirrorFile $mcpFile ($mcpServerObj | ConvertTo-Json -Depth 6)
 
 $aniBridgePath = Join-Path $appDir 'runtime\ani-bridge.ps1'
 if (Test-Path -LiteralPath $aniBridgePath) {
@@ -103,9 +124,9 @@ function Test-VerifiedMirrorRunning {
 $alreadyRunning = Test-VerifiedMirrorRunning -StateDir $mirrorStateDir -ExpectedAppDir $appDir
 if ($alreadyRunning -and -not $Restart) {
   $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  [IO.File]::WriteAllText((Join-Path $mirrorStateDir 'refresh.flag'), ([DateTime]::UtcNow.ToString('o') + ' ' + [Guid]::NewGuid().ToString('N')), [Text.UTF8Encoding]::new($false))
+  Write-MirrorFile (Join-Path $mirrorStateDir 'refresh.flag') ([DateTime]::UtcNow.ToString('o') + ' ' + [Guid]::NewGuid().ToString('N'))
   $req = @{ mode = 'quota'; nonce = [Guid]::NewGuid().ToString('N'); at = $nowMs }
-  [IO.File]::WriteAllText((Join-Path $mirrorStateDir 'display-request.json'), ($req | ConvertTo-Json -Compress), [Text.UTF8Encoding]::new($false))
+  Write-MirrorFile (Join-Path $mirrorStateDir 'display-request.json') ($req | ConvertTo-Json -Compress)
   return
 }
 
@@ -140,12 +161,12 @@ if (-not (Test-Path -LiteralPath $settingsFile)) {
     taskCompletionBubble = $true
     agyQuotaOrder = 'argon-first'
   }
-  [IO.File]::WriteAllText($settingsFile, ($initSettings | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+  Write-MirrorFile $settingsFile ($initSettings | ConvertTo-Json -Depth 6) -CreateOnly
 }
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
-$psi.Arguments = "-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$appDir\widget.ps1`" -AppDir `"$appDir`""
+$psi.Arguments = "-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$appDir\widget.ps1`" -AppDir `"$appDir`""
 $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
 $psi.CreateNoWindow = $true
 [System.Diagnostics.Process]::Start($psi) | Out-Null
