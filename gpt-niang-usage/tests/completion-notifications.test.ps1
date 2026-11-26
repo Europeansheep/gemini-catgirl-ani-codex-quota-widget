@@ -167,6 +167,14 @@ try{
   Emit 'dismiss';Tick-CompletionNotifications $true;Next-Bubble
   Assert ($script:collapsed -and !$script:completionPending) 'Clicking the reminder consumes it'
   Drain-Wpf 550
+  $script:companionMode=$false;$script:testDualActive=$true
+  $script:characterSwitchCalls=0;$script:quotaUpdateCalls=0
+  function Test-DualCompanionRunning {return $script:testDualActive}
+  function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
+    $script:characterSwitchCalls++
+    $script:characterId=$Id
+  }
+  function Update-Quota {$script:quotaUpdateCalls++}
   Emit 'codex-first';Tick-CompletionNotifications $true
   Add-PendingCompletionSource 'antigravity' 2
   Emit 'another-codex'
@@ -178,10 +186,19 @@ try{
   Drain-Wpf 550
   Tick-CompletionNotifications $true
   Assert ($script:ui.QuoteText.Tag -ceq "Antigravity`n有回覆已結束") 'Next engine receives its own visible reminder'
+  Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion') 'Dual Companion mode opens the completion bubble'
+  Assert ($script:characterId-eq 'gpt-dragon' -and $script:characterSwitchCalls-eq 0 -and $script:quotaUpdateCalls-eq 0) 'Dual Companion mode keeps the character and skips the quota update'
   Emit 'while-ani-visible'
   Next-Bubble
   Assert (!$script:completionPending -and !$script:completionPendingSources.Count) 'Manual dismissal acknowledges every pending source'
   Drain-Wpf 550
+  $script:testDualActive=$false
+  Add-PendingCompletionSource 'antigravity'
+  Tick-CompletionNotifications $true
+  Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion' -and $script:lastCompletionSource-eq 'antigravity') 'Single-pet mode also opens the other engine completion bubble'
+  Assert ($script:characterId-eq 'gemini-cat' -and $script:characterSwitchCalls-eq 1 -and $script:quotaUpdateCalls-eq 1) 'Single-pet mode switches characters and updates quota'
+  Close-TestBubble
+  $script:characterId='gpt-dragon'
   Emit 'disable-on-manual';Show-Quota;Set-CompletionNotificationEnabled $false
   Assert (!$script:collapsed -and $script:bubbleMode-eq 'quota' -and !$script:completionPending) 'Disabling clears pending state without closing manual content'
   Emit 'while-off'

@@ -264,7 +264,7 @@ try {
   $tokens = $null; $parseErrors = $null
   $ast = [Management.Automation.Language.Parser]::ParseInput($widgetSource, [ref]$tokens, [ref]$parseErrors)
   Assert-Equal $parseErrors.Count 0 'widget.ps1 has zero syntax errors'
-  foreach ($fnName in @('Reset-Label', 'Format-ResetTime', 'Format-ResetDisplay', 'Get-QuotaWindowLabel', 'Get-QuotaRows', 'Set-ResetTimeMode', 'Update-BubbleTooltip', 'Update-Quota')) {
+  foreach ($fnName in @('Reset-Label', 'Format-ResetTime', 'Format-ResetDisplay', 'Get-QuotaWindowLabel', 'Get-QuotaRows', 'Set-ResetTimeMode', 'Update-BubbleTooltip', 'Update-Quota', 'Test-WidgetAutoSwitchAllowed')) {
     $def = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $fnName }, $true)
     . ([ScriptBlock]::Create($def.Extent.Text))
   }
@@ -571,15 +571,23 @@ try {
     Assert-Equal $script:bubbleMode 'quote' 'Empty or unavailable quota immediately advances to quote'
   }
 
-  # Test-DualCompanionRunning reflects active/exited companion process
+  # Foreground auto-switching follows the companion process lifecycle.
+  $script:autoSwitchByHost = $false
   $script:companionMode = $false
   $script:companionProcess = $null
   Assert-Equal (Test-DualCompanionRunning) $false 'Dual companion false when no process or runtime.json'
+  Assert-Equal (Test-WidgetAutoSwitchAllowed) $false 'Disabled setting blocks foreground auto-switching'
+  $script:autoSwitchByHost = $true
+  $script:companionMode = $true
+  Assert-Equal (Test-WidgetAutoSwitchAllowed) $false 'Companion widget never auto-switches by foreground'
+  $script:companionMode = $false
   $fakeCompanion = [pscustomobject]@{ HasExited = $false }
   $fakeCompanion | Add-Member ScriptMethod Dispose {}
   $script:companionProcess = $fakeCompanion
   Assert-Equal (Test-DualCompanionRunning) $true 'Dual companion true when companionProcess active'
+  Assert-Equal (Test-WidgetAutoSwitchAllowed) $false 'Active companion blocks primary widget auto-switching'
   $fakeCompanion.HasExited = $true
+  Assert-Equal (Test-WidgetAutoSwitchAllowed) $true 'Primary widget can auto-switch after companion exits'
   Assert-Equal (Test-DualCompanionRunning) $false 'Dual companion false after companionProcess exits'
   $script:companionProcess = $null
 

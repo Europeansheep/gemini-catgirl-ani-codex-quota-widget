@@ -1127,6 +1127,11 @@ function Stop-WidgetRuntime {
 function Write-WidgetPresence([bool]$visible,[long]$now){
 Write-WidgetJson (Join-Path $script:dataDir 'presence.json') @{visible=[bool]$visible;at=$now;host=$script:hostHandle.ToInt64();widget=$script:widgetHandle.ToInt64();pid=$PID;character=@{id=$script:characterId;name=$script:activeCharacter.name;galleryOpen=[bool]($script:characterGallery -and $script:characterGallery.IsVisible)};sound=(Get-WidgetAudioStatus);followHost=$script:followHost;follow=@{ready=$script:hostFollower.Ready;events=$script:hostFollower.MovementEvents;mode='native-immediate';animationPaddingDip=14};sizing=@{character=$script:scale;bubble=$script:bubbleScale;display=$script:displayScale;preview=[bool]$script:settingsSizePreview};autoQuotes=@{enabled=$script:autoQuoteEnabled;intervalSeconds=$script:autoQuoteIntervalSeconds;nextAt=$script:autoQuoteNextAt;displayCount=$script:autoQuoteDisplayCount};completion=(Get-CompletionNotificationStatus);recovery=@{checks=$script:occlusionRecovery.Checks;toggles=$script:occlusionRecovery.Toggles;pending=$script:occlusionRecovery.Pending;cloaked=$script:occlusionRecovery.OwnedCloak;failed=$script:occlusionRecovery.Failed;hresult=$script:occlusionRecovery.LastHresult};music=(Get-WidgetMusicStatus);scene=@{open=!$script:collapsed;mode=$script:bubbleMode;resetTimeMode=$script:resetTimeMode;startedAt=$script:sceneStartedAt;closesAt=$script:sceneDeadline;shortReset=$script:ui.ShortReset.Text;weekReset=$script:ui.WeekReset.Text}}
 }
+function Test-WidgetAutoSwitchAllowed {
+  if(!$script:autoSwitchByHost -or $script:companionMode){return $false}
+  if((Get-Command Test-DualCompanionRunning -ErrorAction SilentlyContinue) -and (Test-DualCompanionRunning)){return $false}
+  return $true
+}
 function Tick-Widget {
   if($script:updating){return}
   $script:updating=$true
@@ -1145,7 +1150,7 @@ function Tick-Widget {
   if($foreground-ne $script:lastForeground -or ($script:hostHandle-ne [IntPtr]::Zero -and ![GptWidgetNative]::IsWindow($script:hostHandle))){
     $script:lastForeground=$foreground
     $script:foregroundOwn=[GptWidgetNative]::ProcessId($foreground)-eq $PID
-    if($script:autoSwitchByHost -and !$script:companionMode -and ('AniNativeBridge' -as [type])){
+    if(('AniNativeBridge' -as [type]) -and (Test-WidgetAutoSwitchAllowed)){
       $detectedKind=[AniNativeBridge]::DetectHostKind($foreground)
       if($detectedKind -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
         try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}

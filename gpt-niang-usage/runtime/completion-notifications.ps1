@@ -265,10 +265,13 @@ function Tick-CompletionNotifications([bool]$Visible) {
     return
   }
   if(!$script:completionPending -or !$script:collapsed -or ($script:closeTimer -and $script:closeTimer.IsEnabled)){return}
-  if($script:lastCompletionSource -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
-    try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
-  }elseif($script:lastCompletionSource -eq 'codex' -and $script:characterId -ne 'gpt-dragon'){
-    try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
+  $dualActive = $script:companionMode -or ((Get-Command Test-DualCompanionRunning -ErrorAction SilentlyContinue) -and (Test-DualCompanionRunning))
+  if(!$dualActive){
+    if($script:lastCompletionSource -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
+      try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
+    }elseif($script:lastCompletionSource -eq 'codex' -and $script:characterId -ne 'gpt-dragon'){
+      try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
+    }
   }
   if(($script:alertPinEnabled -or !$foreground) -and !(Start-TemporaryCompletion)){return}
   Open-WidgetBubble 'completion';$script:completionDisplayCount++
