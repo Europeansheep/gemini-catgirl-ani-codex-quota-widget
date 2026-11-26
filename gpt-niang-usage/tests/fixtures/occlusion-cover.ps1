@@ -8,8 +8,11 @@ Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
 public static class OcclusionCoverNative {
  [DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int z,uint flags);
+ [DllImport("user32.dll")]public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
 }
 '@
+# Match the WPF test process's physical coordinates before creating any HWND.
+try{[OcclusionCoverNative]::SetProcessDpiAwarenessContext([IntPtr](-4))|Out-Null}catch{}
 $holder=New-Object Windows.Forms.NativeWindow
 $parameters=New-Object Windows.Forms.CreateParams;$parameters.Style=0;$parameters.Width=32;$parameters.Height=32
 $holder.CreateHandle($parameters)

@@ -104,8 +104,19 @@ try{
   $deadline=$script:sceneDeadline
   Emit 'four';Tick-CompletionNotifications $true
   Assert ($script:completionDisplayCount-eq 1 -and $script:sceneDeadline-eq $deadline) 'New endings merge without extending the active reminder'
-  Drain-Wpf 650
-  Assert ($script:ui.Bubble.Opacity-gt 0.99 -and $script:ui.SceneText.Opacity-gt 0.99 -and !$script:window.IsActive) 'Real WPF animation finishes without activation'
+  $animationClock=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    $bubbleOpacity=$script:ui.Bubble.Opacity
+    $sceneTextOpacity=$script:ui.SceneText.Opacity
+    $windowActive=$script:window.IsActive
+    $animationComplete=$bubbleOpacity-gt 0.99 -and $sceneTextOpacity-gt 0.99
+    if($windowActive -or $animationComplete -or $animationClock.ElapsedMilliseconds-ge 1500){break}
+    Drain-Wpf 20
+  } while($true)
+  Assert ($animationComplete -and !$windowActive) (
+    'Real WPF animation finishes without activation (elapsedMs={0}, Bubble.Opacity={1}, SceneText.Opacity={2}, IsActive={3})' -f
+    $animationClock.ElapsedMilliseconds,$bubbleOpacity,$sceneTextOpacity,$windowActive
+  )
   # Inspect actual WPF glyph runs so this catches visual wrapping, not just a newline in the string.
   function Read-ReminderGlyphRows($drawing){
     if($drawing-is [Windows.Media.DrawingGroup]){

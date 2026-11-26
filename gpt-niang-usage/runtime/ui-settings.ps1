@@ -432,11 +432,19 @@ function Get-SettingsMenuBounds {
   }
 }
 function Invoke-SettingsMenuDismissTick {
-  if(!$script:context.IsOpen){$script:settingsMenuDismissTimer.Stop();return}
+  if(!$script:context.IsOpen){
+    $script:settingsMenuDismissTimer.Stop()
+    $script:settingsMenuPointerMask=0
+    return
+  }
   $pointer=Get-SettingsMenuPointer
   $previous=$script:settingsMenuPointerMask
   $script:settingsMenuPointerMask=$pointer.Mask
-  if(Test-SettingsMenuOutsidePress $pointer $previous @(Get-SettingsMenuBounds)){$script:context.IsOpen=$false}
+  if(Test-SettingsMenuOutsidePress $pointer $previous @(Get-SettingsMenuBounds)){
+    $script:context.IsOpen=$false
+    $script:settingsMenuDismissTimer.Stop()
+    $script:settingsMenuPointerMask=0
+  }
 }
 function Initialize-SettingsMenuDismiss {
   if(-not ('GptSettingsMenuPointer' -as [type])){

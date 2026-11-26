@@ -106,6 +106,7 @@ Write-Output ('PASS: '+$cases+' host/desktop DPI cases preserve 100% size throug
 $script:followHost=$true;$script:testDpi=1.25
 $script:window|Add-Member ScriptMethod Hide {$this.IsVisible=$false}
 $script:window|Add-Member ScriptMethod Show {$this.IsVisible=$true}
+$script:window|Add-Member ScriptMethod UpdateLayout {}
 $script:frameWidth=2;$script:frameHeight=2
 $script:lastPosition=$null
 Tick-Widget

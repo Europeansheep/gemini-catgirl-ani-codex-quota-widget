@@ -11,6 +11,14 @@ function Pump {
   $null=[Windows.Threading.Dispatcher]::CurrentDispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::Background,[Action]{$frame.Continue=$false})
   [Windows.Threading.Dispatcher]::PushFrame($frame)
 }
+function Wait-MenuCondition([scriptblock]$Condition,[int]$TimeoutMs=500) {
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  while(!(& $Condition) -and $clock.ElapsedMilliseconds -lt $TimeoutMs){
+    Pump
+    Start-Sleep -Milliseconds 10
+  }
+  & $Condition
+}
 $bounds=@(@{Left=10;Top=10;Right=338;Bottom=500},@{Left=338;Top=90;Right=638;Bottom=400})
 foreach($mask in @(1,2,4)){
   Assert (Test-SettingsMenuOutsidePress (Pointer 900 600 $mask) 0 $bounds) 'Outside button press did not dismiss'
@@ -75,17 +83,18 @@ try{
   Invoke-SettingsMenuDismissTick
   Assert $script:context.IsOpen 'Slider release outside closed menu'
   $script:testPointer=Pointer 99999 99999 1
-  Invoke-SettingsMenuDismissTick;Pump
+  Invoke-SettingsMenuDismissTick
   Assert (!$script:context.IsOpen -and !$script:settingsMenuDismissTimer.IsEnabled) 'New outside click did not close menu and stop timer'
   Assert ($script:settingsMenuPointerMask-eq 0) 'Closed menu retained previous input state'
   $script:context.IsOpen=$true;Pump
   Invoke-SettingsMenuDismissTick
   Assert $script:context.IsOpen 'Reopened menu inherited previous press'
-  $script:context.IsOpen=$false;Pump
-  Assert (!$script:settingsMenuDismissTimer.IsEnabled) 'Manual close continued polling'
+  $script:context.IsOpen=$false
+  Assert (Wait-MenuCondition {!$script:settingsMenuDismissTimer.IsEnabled -and $script:settingsMenuPointerMask-eq 0}) 'Manual close did not stop polling and clear input state'
+  $script:settingsMenuPointerMask=1
   $script:settingsMenuDismissTimer.Start()
   Invoke-SettingsMenuDismissTick
-  Assert (!$script:settingsMenuDismissTimer.IsEnabled) 'Closed-menu tick did not stop timer'
+  Assert (!$script:settingsMenuDismissTimer.IsEnabled -and $script:settingsMenuPointerMask-eq 0) 'Closed-menu tick did not stop polling and clear input state'
   # Execute real runtime teardown with empty process/hook state; never touch live widget processes.
   $tokens=$null;$errors=$null
   $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText((Join-Path $appDir 'widget.ps1'),[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
