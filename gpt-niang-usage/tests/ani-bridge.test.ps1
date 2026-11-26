@@ -619,6 +619,43 @@ try {
   Assert-Equal (Test-DualCompanionRunning) $false 'Dual companion false after companionProcess exits'
   $script:companionProcess = $null
 
+  $workArea1080 = @{ Left = 0; Top = 0; Right = 1920; Bottom = 1040 }
+  $placement = Get-DualCompanionPlacement 1480 500 378 378 $workArea1080 'right' 1.0
+  Assert-Equal $placement.left 1246 '1080p companion is placed 234 pixels to the left of the primary'
+  Assert-Equal $placement.top 500 'Companion preserves an in-bounds vertical position'
+
+  $workArea4K = @{ Left = 0; Top = 0; Right = 3840; Bottom = 2080 }
+  $placement = Get-DualCompanionPlacement 3000 1000 756 756 $workArea4K 'right' 2.0
+  Assert-True ((3000 - $placement.left) -ge 440) '4K companion is placed at least 440 pixels to the left of the primary'
+
+  $placement = Get-DualCompanionPlacement 10 500 378 378 $workArea1080 'right' 1.0
+  Assert-Equal $placement.left 244 'Near the left edge, the companion flips to the right'
+
+  $placement = Get-DualCompanionPlacement 1532 500 378 378 $workArea1080 'left' 1.0
+  Assert-Equal $placement.left 1298 'Near the right edge, the companion flips to the left'
+
+  $placement = Get-DualCompanionPlacement 1480 -50 378 378 $workArea1080
+  Assert-Equal $placement.top 0 'Companion top is clamped to the top of the work area'
+  $placement = Get-DualCompanionPlacement 1480 1200 378 378 $workArea1080
+  Assert-Equal $placement.top 662 'Companion bottom is clamped to the bottom of the work area'
+
+  $companionDir = Join-Path $testRoot 'companion-startup'
+  $null = New-Item -ItemType Directory -Path $companionDir
+  $startupAt = 1700000000000
+  Write-DualCompanionStartupFiles -CompanionDir $companionDir -CompSettings @{ collapsed = $true; side = 'left' } -NowMs $startupAt
+  $settingsPath = Join-Path $companionDir 'settings.json'
+  $requestPath = Join-Path $companionDir 'display-request.json'
+  $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $request = Get-Content -LiteralPath $requestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  Assert-Equal $settings.collapsed $true 'Companion starts collapsed'
+  Assert-Equal $settings.side 'left' 'Companion settings preserve the inherited side'
+  Assert-Equal $request.mode 'quota' 'Companion requests the quota bubble after startup'
+  Assert-True (-not [string]::IsNullOrWhiteSpace($request.nonce)) 'Startup display request has a nonce'
+  Assert-Equal $request.at $startupAt 'Startup display request has the supplied timestamp'
+  Assert-Equal ([IO.File]::ReadAllBytes($settingsPath)[0]) 0x7B 'Companion settings JSON starts with an opening brace without a BOM'
+  Assert-Equal ([IO.File]::ReadAllBytes($requestPath)[0]) 0x7B 'Companion display request JSON starts with an opening brace without a BOM'
+  Write-Output 'PASS: Dual companion placement and startup files'
+
   Add-Type -AssemblyName System.Windows.Forms
   $native = $ast.Find({ param($node)
     $node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'Add-Type' -and

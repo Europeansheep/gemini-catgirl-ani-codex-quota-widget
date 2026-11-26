@@ -822,6 +822,30 @@ function Test-DualCompanionRunning {
   }
 }
 
+function Get-DualCompanionPlacement([int]$BaseLeft, [int]$BaseTop, [int]$Width, [int]$Height, $WorkArea, [string]$Side = 'right', [double]$Dpi = 1.0) {
+  $safeDpi = if ($Dpi -gt 0) { $Dpi } else { 1.0 }
+  $step = [int][Math]::Max([Math]::Round($Width * 0.62), [Math]::Round(220 * $safeDpi))
+  $maxLeft = [Math]::Max($WorkArea.Left, $WorkArea.Right - $Width)
+  $maxTop = [Math]::Max($WorkArea.Top, $WorkArea.Bottom - $Height)
+  if ($Side -eq 'left') {
+    $leftPos = $BaseLeft + $step
+    if ($leftPos -gt ($WorkArea.Right - $Width)) { $leftPos = $BaseLeft - $step }
+  } else {
+    $leftPos = $BaseLeft - $step
+    if ($leftPos -lt $WorkArea.Left) { $leftPos = $BaseLeft + $step }
+  }
+  $leftPos = [Math]::Max($WorkArea.Left, [Math]::Min($leftPos, $maxLeft))
+  $topPos = [Math]::Max($WorkArea.Top, [Math]::Min($BaseTop, $maxTop))
+  return @{ left = [int]$leftPos; top = [int]$topPos }
+}
+
+function Write-DualCompanionStartupFiles([string]$CompanionDir, [hashtable]$CompSettings, [long]$NowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+  $utf8NoBom = [Text.UTF8Encoding]::new($false)
+  $displayRequest = @{ mode = 'quota'; nonce = [Guid]::NewGuid().ToString('N'); at = $NowMs }
+  [IO.File]::WriteAllText((Join-Path $CompanionDir 'settings.json'), ($CompSettings | ConvertTo-Json -Depth 5), $utf8NoBom)
+  [IO.File]::WriteAllText((Join-Path $CompanionDir 'display-request.json'), ($displayRequest | ConvertTo-Json -Compress), $utf8NoBom)
+}
+
 function Toggle-DualCompanionWindow {
   $companionDir = Join-Path $script:config.dataDir 'companion-state'
   if ($script:companionProcess -and !$script:companionProcess.HasExited) {
@@ -837,7 +861,6 @@ function Toggle-DualCompanionWindow {
   $null = New-Item -ItemType Directory -Path $companionDir -Force
   $null = Stop-VerifiedWidgetProcess -StateDir $companionDir -WaitMs 1000
   Remove-Item -LiteralPath (Join-Path $companionDir 'stop.flag') -Force -ErrorAction SilentlyContinue
-  $companionSettingsPath = Join-Path $companionDir 'settings.json'
   $rect = New-Object GptWidgetNative+Rect
   $hasRect = [GptWidgetNative]::GetWindowRect($script:widgetHandle, [ref]$rect)
   $baseLeft = if ($hasRect) { $rect.Left } elseif ($null -ne $script:desktopLeft) { [int]$script:desktopLeft } else { 900 }
@@ -846,17 +869,16 @@ function Toggle-DualCompanionWindow {
   $dpi = Get-WidgetPlacementDpi
   $width = [int]($script:designWidth * $script:displayScale * $dpi)
   $height = [int]($script:designHeight * $script:displayScale * $dpi)
-  $leftPos = [Math]::Max($screen.Left, [Math]::Min($baseLeft - 320, $screen.Right - $width))
-  $topPos = [Math]::Max($screen.Top, [Math]::Min($baseTop, $screen.Bottom - $height))
+  $effectiveSide = if ($script:side -in @('left', 'right')) { $script:side } else { 'right' }
+  $placement = Get-DualCompanionPlacement $baseLeft $baseTop $width $height $screen $effectiveSide $dpi
   $compSettings = @{
     layoutVersion = 2
     followHost = $false
     desktopTopmost = $script:desktopTopmost
-    desktopLeft = $leftPos
-    desktopTop = $topPos
-    side = 'right'
-    collapsed = $false
-    bubbleMode = 'quota'
+    desktopLeft = $placement.left
+    desktopTop = $placement.top
+    side = $effectiveSide
+    collapsed = $true
     scale = $script:scale
     bubbleScale = $script:bubbleScale
     characterId = $otherId
@@ -864,7 +886,7 @@ function Toggle-DualCompanionWindow {
     soundOn = $script:soundOn
     soundVolume = $script:soundVolume
   }
-  [IO.File]::WriteAllText($companionSettingsPath, ($compSettings | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
+  Write-DualCompanionStartupFiles -CompanionDir $companionDir -CompSettings $compSettings
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $psi.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($script:appDir)\widget.ps1`" -AppDir `"$($script:appDir)`" -CompanionMode"
