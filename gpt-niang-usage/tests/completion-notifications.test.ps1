@@ -96,7 +96,7 @@ try{
   }
   Tick-CompletionNotifications $true
   Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion' -and $script:completionDisplayCount-eq 1) 'Pending state directly opens one completion scene'
-  Assert ($script:ui.QuoteText.Tag-ceq "Codex`n有回复已结束") 'Reminder explicitly separates the brand and the complete Chinese sentence'
+  Assert ($script:ui.QuoteText.Tag-ceq "Codex`n有回覆已結束") 'Reminder explicitly separates the brand and the complete Chinese sentence'
   Assert ($script:quoteLayout.lines-eq 2) 'Reminder fits exactly two lines without wrapping its Chinese sentence'
   Assert (!(Test-Path -LiteralPath $refreshFile)) 'Reminder does not refresh quota'
   Assert ($script:widgetQuoteLastByDataDir.Count-eq $quoteDecisions) 'Reminder does not consume random quote selection'
@@ -104,8 +104,19 @@ try{
   $deadline=$script:sceneDeadline
   Emit 'four';Tick-CompletionNotifications $true
   Assert ($script:completionDisplayCount-eq 1 -and $script:sceneDeadline-eq $deadline) 'New endings merge without extending the active reminder'
-  Drain-Wpf 650
-  Assert ($script:ui.Bubble.Opacity-gt 0.99 -and $script:ui.SceneText.Opacity-gt 0.99 -and !$script:window.IsActive) 'Real WPF animation finishes without activation'
+  $animationClock=[Diagnostics.Stopwatch]::StartNew()
+  do {
+    $bubbleOpacity=$script:ui.Bubble.Opacity
+    $sceneTextOpacity=$script:ui.SceneText.Opacity
+    $windowActive=$script:window.IsActive
+    $animationComplete=$bubbleOpacity-gt 0.99 -and $sceneTextOpacity-gt 0.99
+    if($windowActive -or $animationComplete -or $animationClock.ElapsedMilliseconds-ge 1500){break}
+    Drain-Wpf 20
+  } while($true)
+  Assert ($animationComplete -and !$windowActive) (
+    'Real WPF animation finishes without activation (elapsedMs={0}, Bubble.Opacity={1}, SceneText.Opacity={2}, IsActive={3})' -f
+    $animationClock.ElapsedMilliseconds,$bubbleOpacity,$sceneTextOpacity,$windowActive
+  )
   # Inspect actual WPF glyph runs so this catches visual wrapping, not just a newline in the string.
   function Read-ReminderGlyphRows($drawing){
     if($drawing-is [Windows.Media.DrawingGroup]){
@@ -167,11 +178,53 @@ try{
   Emit 'dismiss';Tick-CompletionNotifications $true;Next-Bubble
   Assert ($script:collapsed -and !$script:completionPending) 'Clicking the reminder consumes it'
   Drain-Wpf 550
+  $script:companionMode=$false;$script:testDualActive=$true
+  $script:characterSwitchCalls=0;$script:quotaUpdateCalls=0
+  function Test-DualCompanionRunning {return $script:testDualActive}
+  function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
+    $script:characterSwitchCalls++
+    $script:characterId=$Id
+  }
+  function Update-Quota {$script:quotaUpdateCalls++}
+  Emit 'codex-first';Tick-CompletionNotifications $true
+  Add-PendingCompletionSource 'antigravity' 2
+  Emit 'another-codex'
+  Assert (($script:completionPendingSources.ToArray() -join ',') -eq 'codex,antigravity') 'Sources coalesce in arrival order'
+  Assert ($script:lastCompletionSource -eq 'codex') 'Later arrivals preserve the displayed source'
+  $script:completionQueueDeadline = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  Tick-CompletionNotifications $true
+  Assert ($script:collapsed -and $script:completionPending -and $script:lastCompletionSource -eq 'antigravity') 'Natural expiry preserves next engine'
+  Drain-Wpf 550
+  Tick-CompletionNotifications $true
+  Assert ($script:ui.QuoteText.Tag -ceq "Antigravity`n有回覆已結束") 'Next engine receives its own visible reminder'
+  Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion') 'Dual Companion mode opens the completion bubble'
+  Assert ($script:characterId-eq 'gpt-dragon' -and $script:characterSwitchCalls-eq 0 -and $script:quotaUpdateCalls-eq 0) 'Dual Companion mode keeps the character and skips the quota update'
+  Emit 'while-ani-visible'
+  Next-Bubble
+  Assert (!$script:completionPending -and !$script:completionPendingSources.Count) 'Manual dismissal acknowledges every pending source'
+  Drain-Wpf 550
+  $script:testDualActive=$false
+  Add-PendingCompletionSource 'antigravity'
+  Tick-CompletionNotifications $true
+  Assert (!$script:collapsed -and $script:bubbleMode-eq 'completion' -and $script:lastCompletionSource-eq 'antigravity') 'Single-pet mode also opens the other engine completion bubble'
+  Assert ($script:characterId-eq 'gemini-cat' -and $script:characterSwitchCalls-eq 1 -and $script:quotaUpdateCalls-eq 1) 'Single-pet mode switches characters and updates quota'
+  Close-TestBubble
+  $script:characterId='gpt-dragon'
   Emit 'disable-on-manual';Show-Quota;Set-CompletionNotificationEnabled $false
   Assert (!$script:collapsed -and $script:bubbleMode-eq 'quota' -and !$script:completionPending) 'Disabling clears pending state without closing manual content'
   Emit 'while-off'
   Assert (!$script:completionPending) 'Off state ignores late protocol data'
   Assert ((Get-CompletionNotificationStatus).monitorPid-eq 0) 'WPF state checks do not leave a child process'
+  $script:widgetHandle = [Windows.Interop.WindowInteropHelper]::new($script:window).Handle
+  $script:window.Topmost = $false
+  $script:completionTemporary = @{
+    style = [CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle, -20)
+    topmost = $false; owner = [IntPtr]::Zero; previous = [IntPtr]::Zero; visible = $true
+  }
+  $script:unpinRan = $false
+  function Exit-PinnedAlertPosition { $script:unpinRan = $true; $script:window.Topmost = $true }
+  Stop-TemporaryCompletion
+  Assert ($script:unpinRan -and !$script:window.Topmost) 'Saved reminder layer is restored after leaving the pinned position'
   Write-Output ('PASS: '+$script:checks+' completion WPF checks: coalescing, manual priority, interaction guards, foreground pause, five-second animation, dismissal and auto-quote rescheduling')
 }finally{
   foreach($timer in @($script:sceneTimer,$script:resetPhaseTimer,$script:closeTimer)){if($timer){$timer.Stop()}}

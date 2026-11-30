@@ -22,10 +22,10 @@ test('the worker exposes a fresh direct quota after routing timeout and clears i
     "const fs=require('node:fs'),readline=require('node:readline');",
     "const send=(id,value)=>process.stdout.write(JSON.stringify({id,...value})+'\\n');",
     "readline.createInterface({input:process.stdin}).on('line',line=>{const r=JSON.parse(line);",
-    "if(r.id===1)send(1,{result:{}});",
-    "if(r.id===2)send(2,{error:{code:-32603,message:'workspace routing discovery timed out'}});",
-    "if(r.id===3){if(fs.existsSync('fail.flag'))send(3,{error:{code:-32603,message:'quota unavailable'}});",
-    `else send(3,{result:{accountId:${JSON.stringify(identity)},rateLimits:{planType:'plus',primary:{windowDurationMins:300,usedPercent:12,resetsAt:null}}}});}`,
+    "if(r.method==='initialize')send(r.id,{result:{}});",
+    "if(r.method==='account/read')send(r.id,{error:{code:-32603,message:'workspace routing discovery timed out'}});",
+    "if(r.method==='account/rateLimits/read'){if(fs.existsSync('fail.flag'))send(r.id,{error:{code:-32603,message:'quota unavailable'}});",
+    `else send(r.id,{result:{accountId:${JSON.stringify(identity)},rateLimits:{planType:'plus',primary:{windowDurationMins:300,usedPercent:12,resetsAt:null}}}});}`,
     "});"
   ].join('\n');
   let child,mcp;

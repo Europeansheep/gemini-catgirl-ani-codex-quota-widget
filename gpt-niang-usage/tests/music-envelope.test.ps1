@@ -1,4 +1,4 @@
-param([string]$ResultFile)
+﻿param([string]$ResultFile)
 $ErrorActionPreference='Stop';$app=Split-Path $PSScriptRoot -Parent
 $helper=@'
 public sealed class MusicEnvelopeResult {public double ExpectedBpm,EstimatedBpm,PhaseError,StopDelay;public int LockedFrames,BassCycleFrames;public bool Stopped;}

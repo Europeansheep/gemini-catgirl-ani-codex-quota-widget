@@ -2,18 +2,18 @@
   if($script:quoteEditor -and $script:quoteEditor.IsVisible){$script:quoteEditor.Activate()|Out-Null;return}
   $editor=[Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="GPT 娘 · 我的语录" Width="540" Height="480" MinWidth="440" MinHeight="340" ShowInTaskbar="False"
+ Title="GPT 娘 · 我的語錄" Width="540" Height="480" MinWidth="440" MinHeight="340" ShowInTaskbar="False"
  FontFamily="Microsoft YaHei UI" FontSize="14" Background="#FAF8FD" WindowStartupLocation="CenterScreen">
  <Grid Margin="22">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TextBlock Margin="0,0,0,14" TextWrapping="Wrap" Foreground="#745A98" Text="一行一句语录。想让某句更常出现，可写：3 | 这句语录。"/>
+  <TextBlock Margin="0,0,0,14" TextWrapping="Wrap" Foreground="#745A98" Text="一行一句語錄。想讓某句更常出現，可寫：3 | 這句語錄。"/>
   <TextBox x:Name="Lines" Grid.Row="1" AcceptsReturn="True" AcceptsTab="True" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap" FontSize="16" Padding="12" Background="White" BorderBrush="#DDD4EA"/>
   <TextBlock x:Name="Feedback" Grid.Row="2" Margin="0,12,0,10" Foreground="#745A98" TextWrapping="Wrap"/>
   <Grid Grid.Row="3">
-   <Button x:Name="Defaults" Content="恢复内置语录" Padding="12,6" HorizontalAlignment="Left"/>
+   <Button x:Name="Defaults" Content="還原內建語錄" Padding="12,6" HorizontalAlignment="Left"/>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-    <Button x:Name="Save" Content="保存" Padding="20,6" Margin="0,0,10,0"/>
-    <Button x:Name="Done" Content="关闭" Padding="20,6"/>
+    <Button x:Name="Save" Content="儲存" Padding="20,6" Margin="0,0,10,0"/>
+    <Button x:Name="Done" Content="關閉" Padding="20,6"/>
    </StackPanel>
   </Grid>
  </Grid>
@@ -24,7 +24,7 @@
   $lines=$editor.FindName('Lines');$feedback=$editor.FindName('Feedback')
   $current=Get-WidgetQuoteSettings $script:dataDir
   $lines.Text=($current.quotes|ForEach-Object{if($_.weight-eq 1){$_.text}else{([string]$_.weight)+' | '+$_.text}})-join [Environment]::NewLine
-  $feedback.Text=if($current.error){$current.error}else{'每条最多 200 字。语录在你的电脑上保存。'}
+  $feedback.Text=if($current.error){$current.error}else{'每條最多 200 字。語錄在你的電腦上儲存。'}
   $editor.FindName('Save').Add_Click({
     try{
       $rows=@(foreach($line in ($script:quoteEditor.FindName('Lines').Text -split '\r?\n')){
@@ -33,14 +33,14 @@
         else{@{text=$text;weight=1}}
       })
       $saved=Save-WidgetQuotes $script:dataDir $rows
-      $script:quoteEditor.FindName('Feedback').Text="已保存 $($saved.quotes.Count) 句。下一次显示语录时就会使用。"
+      $script:quoteEditor.FindName('Feedback').Text="已儲存 $($saved.quotes.Count) 句。下一次顯示語錄時就會使用。"
     }catch{$script:quoteEditor.FindName('Feedback').Text=$_.Exception.Message}
   })
   $editor.FindName('Defaults').Add_Click({
     try{
       $restored=Reset-WidgetQuotes $script:dataDir
       $script:quoteEditor.FindName('Lines').Text=($restored.quotes|ForEach-Object{$_.text})-join [Environment]::NewLine
-      $script:quoteEditor.FindName('Feedback').Text='已恢复内置语录，你的旧列表已备份。'
+      $script:quoteEditor.FindName('Feedback').Text='已還原內建語錄，你的舊列表已備份。'
     }catch{$script:quoteEditor.FindName('Feedback').Text=$_.Exception.Message}
   })
   $editor.FindName('Done').Add_Click({$script:quoteEditor.Close()})
@@ -113,15 +113,18 @@ function Initialize-WidgetSettingsMenu {
   $script:context.Template=[Windows.Markup.XamlReader]::Parse(@'
 <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="ContextMenu"><Border Background="#FFFCFF" BorderBrush="#DFD1EC" BorderThickness="1" CornerRadius="12" Padding="9,8"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False"><ItemsPresenter/></ScrollViewer></Border></ControlTemplate>
 '@)
-  $script:settingsMenuUi.Bubble=Add-SettingsAction '查看额度' {if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){Hide-Quota}else{Show-Quota}} -ReturnItem
-  Add-SettingsAction '刷新额度' {Request-Refresh}
-  $script:settingsMenuUi.Quote=Add-SettingsAction '换一句台词' {Show-Quote} -ReturnItem
+  $script:settingsMenuUi.Bubble=Add-SettingsAction '查看額度' {if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){Hide-Quota}else{Show-Quota}} -ReturnItem
+  Add-SettingsAction '更新額度 / 切換模型視角' {if($script:characterId -eq 'gemini-cat'){Cycle-AgyModelView -ForceRefresh}else{Request-Refresh}}
+  $script:settingsMenuUi.Quote=Add-SettingsAction '換一句臺詞' {Show-Quote} -ReturnItem
   Add-SettingsDivider
-  $script:settingsMenuUi.Character=Add-SettingsAction '更换形象' {Open-WidgetCharacterGallery} -ReturnItem
-  $script:settingsMenuUi.Character.ToolTip='选择形象或添加电脑上的图片'
-  $script:settingsMenuUi.Appearance=Add-SettingsSubmenu '外观设置' {
+  Add-SettingsAction '✦ 切換龍娘 / 貓娘 (Alt+Q)' {Switch-PartnerCharacter}
+  $script:settingsMenuUi.DualCompanion=Add-SettingsAction '✦ 雙開模式：同時召喚兩隻 (Alt+W)' {if(Get-Command Toggle-DualCompanionWindow -ErrorAction SilentlyContinue){Toggle-DualCompanionWindow};Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.AutoSwitchHost=Add-SettingsAction '自動依前景視窗變身 (Codex ⇄ ANI)' {param($sender,$event)$script:autoSwitchByHost=[bool]$sender.IsChecked;Save-Settings} -Checkable -ReturnItem
+  $script:settingsMenuUi.Character=Add-SettingsAction '更換形象' {Open-WidgetCharacterGallery} -ReturnItem
+  $script:settingsMenuUi.Character.ToolTip='選擇形象或添加電腦上的圖片'
+  $script:settingsMenuUi.Appearance=Add-SettingsSubmenu '外觀設定' {
   $presets=New-Object Windows.Controls.Primitives.UniformGrid;$presets.Columns=3;$presets.Margin=[Windows.Thickness]::new(0,1,0,2);$script:settingsMenuUi.SizeButtons=@()
-  foreach($choice in @(@{label='小 · 80%';scale=0.8},@{label='标准 · 100%';scale=1.0},@{label='大 · 140%';scale=1.4})){
+  foreach($choice in @(@{label='小 · 80%';scale=0.8},@{label='標準 · 100%';scale=1.0},@{label='大 · 140%';scale=1.4})){
     $button=New-Object Windows.Controls.Button;$button.Content=$choice.label;$button.Tag=$choice.scale;$button.Margin=[Windows.Thickness]::new(0,0,5,0);$button.Style=$script:settingsMenuResources['SettingsPreset']
     $button.Add_Click({param($sender,$event)$script:sizeSlider.Value=[double]$sender.Tag;$event.Handled=$true})
     $presets.Children.Add($button)|Out-Null;$script:settingsMenuUi.SizeButtons+=,$button
@@ -133,93 +136,96 @@ function Initialize-WidgetSettingsMenu {
   Register-WidgetSizePreview $size.Slider
   Add-SettingsPanel $size.Panel
   if($null-eq $script:bubbleScale){$script:bubbleScale=$script:scale}
-  $bubbleSize=New-SettingsSlider '气泡大小' 0.6 2.5 0.1
+  $bubbleSize=New-SettingsSlider '氣泡大小' 0.6 2.5 0.1
   $script:bubbleSizeSlider=$bubbleSize.Slider;$script:settingsMenuUi.BubbleSizeText=$bubbleSize.Value;$bubbleSize.Slider.Value=$script:bubbleScale
   $bubbleSize.Slider.Add_ValueChanged({param($sender,$event)if($script:settingsMenuSync){return};$script:bubbleScale=[Math]::Round($sender.Value,1);$script:settingsMenuUi.BubbleSizeText.Text=([Math]::Round($script:bubbleScale*100)).ToString()+'%';Set-Appearance;Save-Settings})
   Register-WidgetSizePreview $bubbleSize.Slider
   Add-SettingsPanel $bubbleSize.Panel
-  $script:settingsMenuUi.Hide=Add-SettingsAction '隐藏设置按钮' {param($sender,$event)$script:hideMenu=$sender.IsChecked;Set-MenuVisible $false;Save-Settings} -Description '仍可右键点角色打开设置' -Checkable -ReturnItem
+  $script:settingsMenuUi.Hide=Add-SettingsAction '隱藏設定按鈕' {param($sender,$event)$script:hideMenu=$sender.IsChecked;Set-MenuVisible $false;Save-Settings} -Description '仍可右鍵點角色打開設定' -Checkable -ReturnItem
   } -ReturnItem
   $script:settingsMenuUi.Colors=Add-SettingsSubmenu '配色效果' {
-  $script:settingsMenuUi.ColorMixed=Add-SettingsAction '台词与颜色独立随机' {Set-WidgetColorMode 'mixed';Save-Settings;Update-WidgetSettingsMenu} -Description '先抽台词，再抽变色；每句都能触发' -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorMixed=Add-SettingsAction '臺詞與顏色獨立隨機' {Set-WidgetColorMode 'mixed';Save-Settings;Update-WidgetSettingsMenu} -Description '先抽臺詞，再抽變色；每句都能觸發' -Checkable -ReturnItem
   $script:settingsMenuUi.ColorOriginal=Add-SettingsAction '保持原色' {Set-WidgetColorMode 'original';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorPause=Add-SettingsAction '暂停颜色流动' {param($sender,$event)$script:colorPaused=$sender.IsChecked;Update-WidgetColorScene;Save-Settings} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorPause=Add-SettingsAction '暫停顏色流動' {param($sender,$event)$script:colorPaused=$sender.IsChecked;Update-WidgetColorScene;Save-Settings} -Checkable -ReturnItem
   Add-SettingsDivider
-  $chance=New-SettingsSlider '全挂件变色概率' 0 30 0.5
+  $chance=New-SettingsSlider '全桌寵變色概率' 0 30 0.5
   $script:settingsMenuUi.ColorChance=$chance.Slider;$script:settingsMenuUi.ColorChanceText=$chance.Value;$chance.Slider.Value=$script:colorChance
   $chance.Slider.Add_ValueChanged({param($sender,$event)if($script:settingsMenuSync){return};$script:colorChance=[Math]::Round($sender.Value,1);$script:settingsMenuUi.ColorChanceText.Text=$script:colorChance.ToString()+'%';Save-Settings})
   Add-SettingsPanel $chance.Panel
-  $textChance=New-SettingsSlider '仅台词变色概率' 0 30 0.5
+  $textChance=New-SettingsSlider '僅臺詞變色概率' 0 30 0.5
   $script:settingsMenuUi.ColorTextChance=$textChance.Slider;$script:settingsMenuUi.ColorTextChanceText=$textChance.Value;$textChance.Slider.Value=$script:colorTextChance
   $textChance.Slider.Add_ValueChanged({param($sender,$event)if($script:settingsMenuSync){return};$script:colorTextChance=[Math]::Round($sender.Value,1);$script:settingsMenuUi.ColorTextChanceText.Text=$script:colorTextChance.ToString()+'%';Save-Settings})
   Add-SettingsPanel $textChance.Panel
   Add-SettingsSection '其他效果' -Divider
-  $script:settingsMenuUi.ColorLinked=Add-SettingsAction '每句都随内容变色' {Set-WidgetColorMode 'linked';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorRainbow=Add-SettingsAction '一直流动彩虹' {Set-WidgetColorMode 'rainbow';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorRare=Add-SettingsAction '只偶尔全变色' {Set-WidgetColorMode 'rare';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorSurprise=Add-SettingsAction '偶尔变色＋指定台词' {Set-WidgetColorMode 'surprise';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorSpecial=Add-SettingsAction '只在指定台词出现时变色' {Set-WidgetColorMode 'special';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.ColorTriggerList=Add-SettingsAction '编辑指定台词名单' {Open-ColorTriggerEditor} -Description '独立随机模式不使用此名单' -ReturnItem
+  $script:settingsMenuUi.ColorLinked=Add-SettingsAction '每句都隨內容變色' {Set-WidgetColorMode 'linked';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorRainbow=Add-SettingsAction '一直流動彩虹' {Set-WidgetColorMode 'rainbow';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorRare=Add-SettingsAction '只偶爾全變色' {Set-WidgetColorMode 'rare';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorSurprise=Add-SettingsAction '偶爾變色＋指定臺詞' {Set-WidgetColorMode 'surprise';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorSpecial=Add-SettingsAction '只在指定臺詞出現時變色' {Set-WidgetColorMode 'special';Save-Settings;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.ColorTriggerList=Add-SettingsAction '編輯指定臺詞名單' {Open-ColorTriggerEditor} -Description '獨立隨機模式不使用此名單' -ReturnItem
   } -ReturnItem
   # Retain controls only for internal maintenance; the normal menu has no entry.
   $script:context.Items.Remove($script:settingsMenuUi.Colors)
   $script:settingsSubmenus=@($script:settingsSubmenus|Where-Object{$_-ne $script:settingsMenuUi.Colors})
-  $script:settingsMenuUi.Audio=Add-SettingsSubmenu '声音与点击' {
-  $script:settingsMenuUi.Sound=Add-SettingsAction '点击音效' {param($sender,$event)$script:soundOn=$sender.IsChecked;if(!$script:soundOn){Stop-WidgetAudio};$script:settingsMenuUi.Volume.IsEnabled=$script:soundOn;Save-Settings} -Checkable -StayOpen -ReturnItem
+  $script:settingsMenuUi.Audio=Add-SettingsSubmenu '聲音與點擊' {
+  $script:settingsMenuUi.Sound=Add-SettingsAction '點擊音效' {param($sender,$event)$script:soundOn=$sender.IsChecked;if(!$script:soundOn){Stop-WidgetAudio};$script:settingsMenuUi.Volume.IsEnabled=$script:soundOn;Save-Settings} -Checkable -StayOpen -ReturnItem
   $volume=New-SettingsSlider '音量' 0 1 0.1
   $script:settingsMenuUi.Volume=$volume.Slider;$script:settingsMenuUi.VolumeText=$volume.Value;$volume.Slider.Value=$script:soundVolume
   $volume.Slider.Add_ValueChanged({param($sender,$event)if($script:settingsMenuSync){return};$script:soundVolume=[Math]::Round($sender.Value,2);$script:settingsMenuUi.VolumeText.Text=([Math]::Round($sender.Value*100)).ToString()+'%';Set-WidgetAudioVolume;Save-Settings})
   Add-SettingsPanel $volume.Panel
   Add-SettingsDivider
-  $script:settingsMenuUi.AudioBuiltin=Add-SettingsAction '使用内置音效' {Invoke-WidgetAudioAction 'builtin'} -Checkable -ReturnItem
-  $script:settingsMenuUi.AudioCustom=Add-SettingsAction '使用自定义音效' {Invoke-WidgetAudioAction 'custom'} -Checkable -ReturnItem
+  $script:settingsMenuUi.AudioBuiltin=Add-SettingsAction '使用內建音效' {Invoke-WidgetAudioAction 'builtin'} -Checkable -ReturnItem
+  $script:settingsMenuUi.AudioCustom=Add-SettingsAction '使用自訂音效' {Invoke-WidgetAudioAction 'custom'} -Checkable -ReturnItem
   $script:settingsMenuUi.AudioBuiltin.Uid='radio';$script:settingsMenuUi.AudioCustom.Uid='radio'
-  foreach($phase in @(@{id='press';label='自定义按下音效'},@{id='release';label='自定义松开音效'})){
+  foreach($phase in @(@{id='press';label='自訂按下音效'},@{id='release';label='自訂松開音效'})){
     $id=$phase.id
     $submenu=Add-SettingsSubmenu $phase.label {
-      $label=Add-SettingsAction '未设置（无声）' {} -ReturnItem;$label.IsEnabled=$false
-      $choose=Add-SettingsAction '选择WAV…（最长5秒）' {param($sender,$event)Invoke-WidgetAudioAction 'import' $sender.Tag} -ReturnItem;$choose.Tag=$id
-      $clear=Add-SettingsAction '设为无声' {param($sender,$event)Invoke-WidgetAudioAction 'clear' $sender.Tag} -ReturnItem;$clear.Tag=$id
-      $preview=Add-SettingsAction '试听' {param($sender,$event)Invoke-WidgetAudioAction 'preview' $sender.Tag} -ReturnItem;$preview.Tag=$id
+      $label=Add-SettingsAction '未設定（無聲）' {} -ReturnItem;$label.IsEnabled=$false
+      $choose=Add-SettingsAction '選擇WAV…（最長5秒）' {param($sender,$event)Invoke-WidgetAudioAction 'import' $sender.Tag} -ReturnItem;$choose.Tag=$id
+      $clear=Add-SettingsAction '設為無聲' {param($sender,$event)Invoke-WidgetAudioAction 'clear' $sender.Tag} -ReturnItem;$clear.Tag=$id
+      $preview=Add-SettingsAction '試聽' {param($sender,$event)Invoke-WidgetAudioAction 'preview' $sender.Tag} -ReturnItem;$preview.Tag=$id
       $script:settingsMenuUi['AudioName_'+$id]=$label;$script:settingsMenuUi['AudioPreview_'+$id]=$preview
     } -ReturnItem
     $script:settingsMenuUi['AudioSlot_'+$id]=$submenu
   }
   Add-SettingsDivider
-  $script:settingsMenuUi.Tap=Add-SettingsAction '点角色也切换内容' {param($sender,$event)$script:bubbleTapAdvance=$sender.IsChecked;Save-Settings} -Description '开启后，连续点角色就能看下一句' -Checkable -ReturnItem
+  $script:settingsMenuUi.Tap=Add-SettingsAction '點角色也切換內容' {param($sender,$event)$script:bubbleTapAdvance=$sender.IsChecked;Save-Settings} -Description '開啟後，連續點角色就能看下一句' -Checkable -ReturnItem
   } -ReturnItem
-  Add-SettingsAction '编辑我的语录' {Open-QuoteEditor}
-  $script:settingsMenuUi.MusicEnabled=Add-SettingsAction '音乐律动' {param($sender,$event)Set-WidgetMusicEnabled ([bool]$sender.IsChecked);$script:context.IsOpen=$false} -Checkable -ReturnItem
-  $script:settingsMenuUi.MusicEnabled.ToolTip='先听几拍确认节奏，再跟拍。拿起时按设置的双倍概率决定人物是否变色；拖动后松手可甩出，碰边反弹、落地继续跟拍。关闭后恢复原位置。'
-  $script:settingsMenuUi.AutoQuotes=Add-SettingsSubmenu '自动语录' {
-    $script:settingsMenuUi.AutoQuoteEnabled=Add-SettingsAction '开启自动语录' {param($sender,$event)Set-WidgetAutoQuoteSettings ([bool]$sender.IsChecked) $script:autoQuoteIntervalSeconds;Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  Add-SettingsAction '編輯我的語錄' {Open-QuoteEditor}
+  $script:settingsMenuUi.MusicEnabled=Add-SettingsAction '音樂律動' {param($sender,$event)Set-WidgetMusicEnabled ([bool]$sender.IsChecked);$script:context.IsOpen=$false} -Checkable -ReturnItem
+  $script:settingsMenuUi.MusicEnabled.ToolTip='先聽幾拍確認節奏，再跟拍。拿起時按設定的雙倍概率決定人物是否變色；拖動後鬆手可甩出，碰邊反彈、落地繼續跟拍。關閉後恢復原位置。'
+  $script:settingsMenuUi.AutoQuotes=Add-SettingsSubmenu '自動語錄' {
+    $script:settingsMenuUi.AutoQuoteEnabled=Add-SettingsAction '開啟自動語錄' {param($sender,$event)Set-WidgetAutoQuoteSettings ([bool]$sender.IsChecked) $script:autoQuoteIntervalSeconds;Update-WidgetSettingsMenu} -Checkable -ReturnItem
     Add-SettingsDivider
     $script:settingsMenuUi.AutoQuoteIntervals=@()
     foreach($seconds in @(60,300,900)){
-      $choice=Add-SettingsAction (([string]($seconds/60))+' 分钟') {param($sender,$event)Set-WidgetAutoQuoteSettings $script:autoQuoteEnabled ([int]$sender.Tag);Update-WidgetSettingsMenu} -Checkable -ReturnItem
+      $choice=Add-SettingsAction (([string]($seconds/60))+' 分鐘') {param($sender,$event)Set-WidgetAutoQuoteSettings $script:autoQuoteEnabled ([int]$sender.Tag);Update-WidgetSettingsMenu} -Checkable -ReturnItem
       $choice.Tag=$seconds;$choice.Uid='radio';$script:settingsMenuUi.AutoQuoteIntervals+=,$choice
     }
-    $hint=New-SettingsText '空闲时才弹出。操作或重新显示后重新计时，约 5 秒收起。' 11.5 '#927AAB'
+    $hint=New-SettingsText '空閑時才彈出。操作或重新顯示後重新計時，約 5 秒收起。' 11.5 '#927AAB'
     $hint.TextWrapping=[Windows.TextWrapping]::Wrap;$hint.Margin=[Windows.Thickness]::new(0,8,0,0)
     Add-SettingsPanel $hint -Passive
   } -ReturnItem
-  $script:settingsMenuUi.Completion=Add-SettingsAction '回答结束提醒' {param($sender,$event)Set-CompletionNotificationEnabled ([bool]$sender.IsChecked);Update-WidgetSettingsMenu} -Checkable -ReturnItem
-  $script:settingsMenuUi.Completion.ToolTip='回答结束后在当前位置提醒；后台时临时置顶，显示后恢复'
+  $script:settingsMenuUi.Completion=Add-SettingsAction '回答結束提醒' {param($sender,$event)Set-CompletionNotificationEnabled ([bool]$sender.IsChecked);Update-WidgetSettingsMenu} -Checkable -ReturnItem
+  $script:settingsMenuUi.Completion.ToolTip='回答結束後在當前位置提醒；背景時臨時置頂，顯示後恢復'
   Add-SettingsDivider
-  $script:settingsMenuUi.Display=Add-SettingsSubmenu '显示与位置' {
-  $script:settingsMenuUi.Follow=Add-SettingsAction '仅在 Codex 窗口内' {Set-WidgetFollowHost $true;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
+  $script:settingsMenuUi.Display=Add-SettingsSubmenu '顯示與位置' {
+  $script:settingsMenuUi.Follow=Add-SettingsAction '僅在宿主視窗內' {Set-WidgetFollowHost $true;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
   $script:settingsMenuUi.Follow.Uid='radio'
-  $script:settingsMenuUi.Desktop=Add-SettingsAction '整个桌面自由拖动' {Set-WidgetFollowHost $false;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
+  $script:settingsMenuUi.Desktop=Add-SettingsAction '整個桌面自由拖動' {Set-WidgetFollowHost $false;Update-WidgetSettingsMenu;Set-WidgetMenuBounds;Position-WidgetMenuToHost} -Checkable -ReturnItem
   $script:settingsMenuUi.Desktop.Uid='radio'
   $script:settingsMenuUi.TopmostDivider=Add-SettingsDivider -ReturnItem
-  $script:settingsMenuUi.Topmost=Add-SettingsAction '始终置顶' {param($sender,$event)if($script:followHost){Update-WidgetSettingsMenu;return};$script:desktopTopmost=[bool]$sender.IsChecked;Save-Settings;Tick-Widget} -Checkable -ReturnItem
+  $script:settingsMenuUi.Topmost=Add-SettingsAction '始終置頂' {param($sender,$event)if($script:followHost){Update-WidgetSettingsMenu;return};$script:desktopTopmost=[bool]$sender.IsChecked;Save-Settings;Tick-Widget} -Checkable -ReturnItem
   Add-SettingsDivider
-  Add-SettingsAction '恢复右下角位置' {if($script:followHost){$script:offsetRight=0;$script:offsetLeft=0;$script:offsetBottom=0;$script:anchor='right'}else{$script:desktopLeft=$null;$script:desktopTop=$null};$script:side='right';$script:lastPosition=$null;Set-Facing;Hide-Quota;Save-Settings;Tick-Widget} -StayOpen
+  $script:settingsMenuUi.AlertPin=Add-SettingsAction '提示時跳至定點並置頂觸摸' {param($sender,$event)$script:alertPinEnabled=[bool]$sender.IsChecked;Save-Settings} -Checkable -ReturnItem
+  Add-SettingsAction '📍 設當前位置為「提示觸摸定點」' {Set-CurrentPositionAsAlertPin} -StayOpen
+  Add-SettingsDivider
+  Add-SettingsAction '恢復右下角位置' {if($script:followHost){$script:offsetRight=0;$script:offsetLeft=0;$script:offsetBottom=0;$script:anchor='right'}else{$script:desktopLeft=$null;$script:desktopTop=$null};$script:side='right';$script:lastPosition=$null;Set-Facing;Hide-Quota;Save-Settings;Tick-Widget} -StayOpen
   } -ReturnItem
   $script:settingsMenuUi.Updates=Add-SettingsSubmenu '更新' {
-    $script:settingsMenuUi.UpdateVersion=Add-SettingsAction '当前版本' {} -ReturnItem;$script:settingsMenuUi.UpdateVersion.IsEnabled=$false
-    Add-SettingsAction '检查并更新' {Start-WidgetUpdate 'manual'}
-    $script:settingsMenuUi.AutoUpdate=Add-SettingsAction '自动更新' {param($sender,$event)Set-WidgetAutomaticUpdate ([bool]$sender.IsChecked)} -Checkable -ReturnItem
+    $script:settingsMenuUi.UpdateVersion=Add-SettingsAction '當前版本' {} -ReturnItem;$script:settingsMenuUi.UpdateVersion.IsEnabled=$false
+    Add-SettingsAction '檢查並更新' {Start-WidgetUpdate 'manual'}
+    $script:settingsMenuUi.AutoUpdate=Add-SettingsAction '自動更新' {param($sender,$event)Set-WidgetAutomaticUpdate ([bool]$sender.IsChecked)} -Checkable -ReturnItem
     $status=New-SettingsText '' 12 '#927AAB';$status.TextWrapping=[Windows.TextWrapping]::Wrap
     $script:settingsMenuUi.UpdateStatus=Add-SettingsPanel $status -Passive -ReturnItem
   } -ReturnItem
@@ -269,10 +275,17 @@ function Update-WidgetSettingsMenu{
     Update-WidgetUpdateMenu
     $script:settingsMenuUi.MusicEnabled.IsChecked=Test-WidgetMusicActive
     $script:settingsMenuUi.Completion.IsChecked=$script:completionNotificationsEnabled
+    if($script:settingsMenuUi.DualCompanion){
+      $dualActive=if(Get-Command Test-DualCompanionRunning -ErrorAction SilentlyContinue){[bool](Test-DualCompanionRunning)}else{[bool]($script:companionMode -or ($script:companionProcess -and !$script:companionProcess.HasExited))}
+      $script:settingsMenuUi.DualCompanion.IsChecked=$dualActive
+      $script:settingsMenuUi.DualCompanion.ToolTip=if($dualActive){'已開啟雙開副視窗；再次點擊或按 Alt+W 可關閉'}else{'同時召喚龍娘與貓娘（Alt+W）'}
+    }
+    if($script:settingsMenuUi.AutoSwitchHost){$script:settingsMenuUi.AutoSwitchHost.IsChecked=[bool]$script:autoSwitchByHost}
+    if($script:settingsMenuUi.AlertPin){$script:settingsMenuUi.AlertPin.IsChecked=[bool]$script:alertPinEnabled}
     $script:settingsMenuUi.AutoQuoteEnabled.IsChecked=$script:autoQuoteEnabled
     foreach($choice in $script:settingsMenuUi.AutoQuoteIntervals){$choice.IsChecked=[int]$choice.Tag-eq $script:autoQuoteIntervalSeconds}
-    if($script:settingsMenuUi.Character){$script:settingsMenuUi.Character.ToolTip=if($script:activeCharacter){'当前形象：'+$script:activeCharacter.name}else{'选择形象或添加电脑上的图片'}}
-    $script:settingsMenuUi.Bubble.Header=if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){'收起额度气泡'}else{'查看额度'}
+    if($script:settingsMenuUi.Character){$script:settingsMenuUi.Character.ToolTip=if($script:activeCharacter){'當前形象：'+$script:activeCharacter.name}else{'選擇形象或添加電腦上的圖片'}}
+    $script:settingsMenuUi.Bubble.Header=if(!$script:collapsed -and $script:bubbleMode-eq 'quota'){'收起額度氣泡'}else{'查看額度'}
     $script:settingsMenuUi.Follow.IsChecked=$script:followHost;$script:settingsMenuUi.Desktop.IsChecked=!$script:followHost
     $script:settingsMenuUi.Topmost.IsChecked=$script:desktopTopmost;$script:settingsMenuUi.Topmost.IsEnabled=!$script:followHost
     $desktopVisibility=if($script:followHost){[Windows.Visibility]::Collapsed}else{[Windows.Visibility]::Visible}
@@ -289,10 +302,10 @@ function Update-WidgetSettingsMenu{
     $script:settingsMenuUi.AudioBuiltin.IsChecked=$audio.mode-eq 'builtin';$script:settingsMenuUi.AudioCustom.IsChecked=$audio.mode-eq 'custom'
     foreach($phase in @('press','release')){
       $entry=$audio[$phase]
-      $script:settingsMenuUi['AudioName_'+$phase].Header=if($entry.configured){if($entry.available){$entry.name}else{'文件不可用：'+$entry.name}}else{'未设置（无声）'}
+      $script:settingsMenuUi['AudioName_'+$phase].Header=if($entry.configured){if($entry.available){$entry.name}else{'檔案不可用：'+$entry.name}}else{'未設定（無聲）'}
       $script:settingsMenuUi['AudioName_'+$phase].ToolTip=$script:settingsMenuUi['AudioName_'+$phase].Header
       $script:settingsMenuUi['AudioPreview_'+$phase].IsEnabled=[bool]$entry.configured -and $script:soundOn -and $script:soundVolume-gt 0
-      $script:settingsMenuUi['AudioPreview_'+$phase].ToolTip='试听遵循当前声音开关与音量'
+      $script:settingsMenuUi['AudioPreview_'+$phase].ToolTip='試聽遵循當前聲音開關與音量'
     }
     $script:settingsMenuUi.Volume.Value=$script:soundVolume;$script:settingsMenuUi.Volume.IsEnabled=$script:soundOn;$script:settingsMenuUi.VolumeText.Text=([Math]::Round($script:soundVolume*100)).ToString()+'%'
     $script:sizeSlider.Value=$script:scale;$script:settingsMenuUi.SizeText.Text=([Math]::Round($script:scale*100)).ToString()+'%';Update-WidgetSizePresets
@@ -419,11 +432,19 @@ function Get-SettingsMenuBounds {
   }
 }
 function Invoke-SettingsMenuDismissTick {
-  if(!$script:context.IsOpen){$script:settingsMenuDismissTimer.Stop();return}
+  if(!$script:context.IsOpen){
+    $script:settingsMenuDismissTimer.Stop()
+    $script:settingsMenuPointerMask=0
+    return
+  }
   $pointer=Get-SettingsMenuPointer
   $previous=$script:settingsMenuPointerMask
   $script:settingsMenuPointerMask=$pointer.Mask
-  if(Test-SettingsMenuOutsidePress $pointer $previous @(Get-SettingsMenuBounds)){$script:context.IsOpen=$false}
+  if(Test-SettingsMenuOutsidePress $pointer $previous @(Get-SettingsMenuBounds)){
+    $script:context.IsOpen=$false
+    $script:settingsMenuDismissTimer.Stop()
+    $script:settingsMenuPointerMask=0
+  }
 }
 function Initialize-SettingsMenuDismiss {
   if(-not ('GptSettingsMenuPointer' -as [type])){

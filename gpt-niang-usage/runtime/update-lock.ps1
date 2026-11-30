@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$AgentDir,[Parameter(Mandatory=$true)][int]$OwnerPid)
+﻿param([Parameter(Mandatory=$true)][string]$AgentDir,[Parameter(Mandatory=$true)][int]$OwnerPid)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'supervisor-task.ps1')
 . (Join-Path $PSScriptRoot 'update-common.ps1')

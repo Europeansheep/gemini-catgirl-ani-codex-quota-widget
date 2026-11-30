@@ -68,7 +68,7 @@ try{
   Assert ((Rect-Key)-eq $beforeRect) 'Temporary topmost never changes native position or physical size'
   Assert ($script:window.Topmost -and ([CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-20).ToInt64()-band 8)-ne 0) 'Original widget really enters the topmost band'
   Assert ([CompletionWindowLayer]::GetWindowLongPtr($script:widgetHandle,-8)-eq [IntPtr]::Zero) 'Temporary reminder is detached from minimized/covered Codex ownership'
-  Assert ($script:ui.QuoteText.Text-ceq "Codex`n有回复已结束") 'Original reminder retains one complete Chinese line'
+  Assert ($script:ui.QuoteText.Text-ceq "Codex`n有回覆已結束") 'Original reminder retains one complete Chinese line'
   Save-Settings;$prefs=Get-Content -LiteralPath $settingsFile -Raw -Encoding UTF8|ConvertFrom-Json
   foreach($pair in @(@{k='scale';v=0.6},@{k='bubbleScale';v=1.0},@{k='left';v=54.4},@{k='bottom';v=87.2},@{k='followHost';v=$true},@{k='side';v='left'})){
     Assert ($prefs.($pair.k)-eq $pair.v) ('Temporary layer leaked into saved '+$pair.k)

@@ -1,12 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {readUsage,atomicJson,resolveCodexExecutable} from './usage.mjs';
+import * as usage from './usage.mjs';
 import {createRefreshQueue,mergeUsageSnapshot,readRefreshRequest} from './refresh-queue.mjs';
 import {acquireWorkerLock,processAlive,readJson} from './worker-state.mjs';
 import {readPendingRequests,completeRequests,cleanRefreshResults,widgetUpdating,updatingSnapshot} from './refresh-client.mjs';
 
 import {createPipeRefreshHandler} from './worker-ipc.mjs';
 import {pluginVersion} from './metadata.mjs';
+
+const {readUsage,atomicJson,resolveCodexExecutable}=usage;
+const usageClient=typeof usage.createUsageClient==='function'?usage.createUsageClient():null;
 
 const config=readJson(process.argv[2]);
 if(!config?.dataDir || !config?.codexPath)throw new Error('Invalid widget installation configuration');
@@ -38,6 +41,7 @@ function stopForOwner(request) {
 }
 function exit() {
   clearInterval(heartbeat);
+  try{usageClient?.close();}catch{}
   // This path belongs only to the exiting owner's token; general stop.flag stays intact.
   try{if(handoffFile)fs.unlinkSync(handoffFile);}catch{}
   try{if(readJson(healthFile)?.token===lock.owner.token)fs.unlinkSync(healthFile);}catch{}
@@ -54,9 +58,11 @@ refresh=createRefreshQueue(async()=>{
   if(widgetUpdating(config.dataDir)){ipc.complete(pipeBatch,updatingSnapshot());completeRequests(config.dataDir,batch,updatingSnapshot());return;}
   for(const request of batch)activeRequestIds.add(request.id);
   try {
-    const next=await readUsage(resolveCodexExecutable(config.codexPath),{onAccount:accountKey=>{
-      if(status?.accountKey!==accountKey || !accountKey)save({ok:false,queryOk:false,accountKey,error:'正在读取当前账户额度…',windows:[],checkedAt:Date.now()});
-    }});
+    const cli=resolveCodexExecutable(config.codexPath);
+    const onAccount=accountKey=>{
+      if(status?.accountKey!==accountKey || !accountKey)save({ok:false,queryOk:false,accountKey,error:'正在讀取當前帳戶額度…',windows:[],checkedAt:Date.now()});
+    };
+    const next=await (usageClient?usageClient.read(cli,{onAccount}):readUsage(cli,{onAccount}));
     save(mergeUsageSnapshot(status,next));
     ipc.complete(pipeBatch,status);
     completeRequests(config.dataDir,batch,status);
@@ -72,7 +78,7 @@ refresh=createRefreshQueue(async()=>{
 }});
 
 // Persisted snapshots have not yet been matched to the current login.
-save({ok:false,queryOk:false,error:'正在读取当前账户额度…',windows:[],checkedAt:Date.now()});
+save({ok:false,queryOk:false,error:'正在讀取當前帳戶額度…',windows:[],checkedAt:Date.now()});
 health();
 if(parentPid)void refresh.request();
 heartbeat=setInterval(()=>{

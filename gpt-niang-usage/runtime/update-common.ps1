@@ -20,6 +20,13 @@ function Get-WidgetLocalApplicationData {
   return Get-WidgetKnownFolderPath ([Guid]'F1B32785-6FBA-4FCF-9D55-7B8E7F157091')
 }
 function Get-WidgetUpdateAgentDir {
+  # Keep the configured physical path across MSIX and ordinary desktop processes.
+  if((Split-Path $PSScriptRoot -Leaf)-eq 'update-agent' -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'binding.json'))){return $PSScriptRoot}
+  $configurationFile=Join-Path (Split-Path $PSScriptRoot -Parent) 'installation.json'
+  if(Test-Path -LiteralPath $configurationFile){
+    $configuration=Get-Content -LiteralPath $configurationFile -Raw -Encoding UTF8|ConvertFrom-Json
+    if($configuration.updateAgent){return [IO.Path]::GetFullPath([string]$configuration.updateAgent)}
+  }
   return (Join-Path (Get-WidgetLocalApplicationData) 'GPTNiangUsage\update-agent')
 }
 function Read-WidgetUpdateJson([string]$File) {

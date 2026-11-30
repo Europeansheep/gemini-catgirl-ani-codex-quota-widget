@@ -16,8 +16,10 @@ try{
  $null=. ([ScriptBlock]::Create($source)) -AppDir $fixture -CheckOnly
  $tokens=$null;$errors=$null
  $ast=[Management.Automation.Language.Parser]::ParseInput($source,[ref]$tokens,[ref]$errors)
- $tick=$ast.Find({param($n)$n-is [Management.Automation.Language.FunctionDefinitionAst]-and $n.Name-eq 'Tick-Widget'},$true)
- . ([ScriptBlock]::Create($tick.Extent.Text))
+ foreach($fnName in @('Test-WidgetAutoSwitchAllowed','Tick-Widget')){
+  $fn=$ast.Find({param($n)$n-is [Management.Automation.Language.FunctionDefinitionAst]-and $n.Name-eq $fnName},$true)
+  . ([ScriptBlock]::Create($fn.Extent.Text))
+ }
  # Keep the complete placement implementation and real WPF/native windows;
  # replace services unrelated to placement so this cannot query user accounts.
  function Tick-Scene{};function Tick-WidgetUpdater{};function Ensure-QuotaWorker{}

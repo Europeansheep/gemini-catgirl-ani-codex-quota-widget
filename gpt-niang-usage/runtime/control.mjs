@@ -12,9 +12,9 @@ if(command==='query'){
   console.log(JSON.stringify(result));process.exitCode=result.queryOk && result.ok?0:1;
 }else if(command==='show' || command==='quote' || command==='menu' || command==='characters' || command==='close-menu' || command==='music-on' || command==='music-off'){
   atomicJson(path.join(config.dataDir,'display-request.json'),{mode:command==='show'?'quota':command,at:Date.now(),nonce:crypto.randomUUID()});
-  console.log('已请求显示'+(command==='show'?'额度':command==='quote'?'语录':command==='characters'?'形象图库':'设置'));
+  console.log('已請求顯示'+(command==='show'?'額度':command==='quote'?'語錄':command==='characters'?'形象圖庫':'設定'));
 }else if(command==='stop'){
-  fs.writeFileSync(path.join(config.dataDir,'stop.flag'),'stop');console.log('已请求退出 GPT 娘');
+  fs.writeFileSync(path.join(config.dataDir,'stop.flag'),'stop');console.log('已請求退出 GPT 娘');
 }else if(command==='status'){
   let runtime=null,quota=null,presence=null;
   try{runtime=JSON.parse(fs.readFileSync(path.join(config.dataDir,'runtime.json'),'utf8').replace(/^\uFEFF/,''));}catch{}

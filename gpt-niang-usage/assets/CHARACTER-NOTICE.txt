@@ -27,3 +27,8 @@ for commercial asset use or standalone asset-pack distribution. Rights in
 third-party references, character designs and trademarks remain with their
 respective holders. Obtain the appropriate permissions for commercial use.
 The separate upstream quotation license in quotes-LICENSE.txt is unchanged.
+
+----------------------------------------------------------------------
+Additional derived asset / 新增衍生圖像
+The V9 Gemini Catgirl asset is documented separately in V9-NOTICE.txt.
+新增 V9 貓娘素材的來源與使用說明另見同目錄 V9-NOTICE.txt。

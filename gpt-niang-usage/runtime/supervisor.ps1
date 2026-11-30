@@ -1,4 +1,4 @@
-param([switch]$CheckOnly)
+﻿param([switch]$CheckOnly)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'supervisor-task.ps1')
 $appDir=Split-Path $PSScriptRoot -Parent
@@ -15,26 +15,57 @@ public static class GptWidgetSupervisorNative {
  [DllImport("user32.dll")]public static extern bool IsWindow(IntPtr h);
  [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
  [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
+ [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr h,uint flags);
+ [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,uint command);
  [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
  [DllImport("user32.dll",EntryPoint="GetWindowLongPtrW")]static extern IntPtr GetWindowLongPtr(IntPtr h,int index);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder text,int size);
  [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr h,StringBuilder text,int size);
  [DllImport("dwmapi.dll")]static extern int DwmGetWindowAttribute(IntPtr h,int attribute,out uint value,int size);
+ [DllImport("kernel32.dll")]static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern bool QueryFullProcessImageName(IntPtr h,uint flags,StringBuilder path,ref int size);
+ [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
  public static bool MainWindowStyle(long style,long extended){return (extended&0x80)==0&&(extended&0x08000000)==0&&(extended&0x40000)!=0&&(style&0x10000)!=0;}
+ public static bool AntigravityMainWindowStyle(long style,long extended){return (style&0x40000000)==0&&(style&0x10000)!=0&&(extended&0x80)==0&&(extended&0x08000000)==0;}
  public static int ProcessId(IntPtr h){uint value;GetWindowThreadProcessId(h,out value);return (int)value;}
- static bool CodexProcess(Process process){
+ static string ProcessImagePath(Process process){
+  IntPtr handle=OpenProcess(0x1000,false,process.Id);
+  if(handle!=IntPtr.Zero){
+   try{
+    var path=new StringBuilder(32768);int size=path.Capacity;
+    if(QueryFullProcessImageName(handle,0,path,ref size)&&size>0)return path.ToString();
+   }finally{CloseHandle(handle);}
+  }
+  var module=process.MainModule;
+  return module==null?null:module.FileName;
+ }
+ static bool AntigravityHostProcess(Process process){
+  if(process.SessionId!=Session||!process.ProcessName.Equals("Antigravity",StringComparison.OrdinalIgnoreCase))return false;
+  string path=ProcessImagePath(process);
+  if(String.IsNullOrEmpty(path))return false;
+  return path.EndsWith("\\Programs\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+         path.EndsWith("\\Program Files\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+         path.EndsWith("\\Program Files (x86)\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)||
+         path.EndsWith("\\AppData\\Local\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase);
+ }
+ static bool CodexHostProcess(Process process){
   if(process.SessionId!=Session)return false;
   if(!process.ProcessName.Equals("ChatGPT",StringComparison.OrdinalIgnoreCase)&&!process.ProcessName.Equals("Codex",StringComparison.OrdinalIgnoreCase))return false;
-  string file=process.MainModule.FileName;
-  return file.IndexOf("\\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)>=0||file.IndexOf("\\OpenAI\\Codex\\",StringComparison.OrdinalIgnoreCase)>=0;
+  string file=ProcessImagePath(process);
+  return !String.IsNullOrEmpty(file)&&(file.IndexOf("\\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)>=0||file.IndexOf("\\OpenAI\\Codex\\",StringComparison.OrdinalIgnoreCase)>=0);
  }
  public static GptWidgetSupervisorHost Inspect(IntPtr h){
   try{
-   if(!IsWindow(h)||!MainWindowStyle(GetWindowLongPtr(h,-16).ToInt64(),GetWindowLongPtr(h,-20).ToInt64()))return null;
+   if(!IsWindow(h))return null;
+   long style=GetWindowLongPtr(h,-16).ToInt64();long extended=GetWindowLongPtr(h,-20).ToInt64();
+   bool agyWindow=AntigravityMainWindowStyle(style,extended)&&IsWindowVisible(h)&&GetAncestor(h,2)==h&&GetWindow(h,4)==IntPtr.Zero;
+   bool codexWindow=MainWindowStyle(style,extended);
+   if(!agyWindow&&!codexWindow)return null;
    var text=new StringBuilder(256);GetWindowText(h,text,256);if(text.Length==0)return null;
    var cls=new StringBuilder(128);GetClassName(h,cls,128);if(cls.ToString()!="Chrome_WidgetWin_1")return null;
    using(var process=Process.GetProcessById(ProcessId(h))){
-    if(!CodexProcess(process))return null;
+    bool matched=(agyWindow&&AntigravityHostProcess(process))||(codexWindow&&CodexHostProcess(process));
+    if(!matched)return null;
     uint cloaked;bool visible=IsWindowVisible(h)&&!IsIconic(h)&&(DwmGetWindowAttribute(h,14,out cloaked,4)!=0||cloaked==0);
     return new GptWidgetSupervisorHost{handle=h.ToInt64(),pid=process.Id,started=process.StartTime.ToUniversalTime().Ticks,visible=visible};
    }
@@ -112,7 +143,14 @@ try{
       if(!$paused -and ($desktop -or $visible.Count-gt 0) -and !$running -and !$pendingGui -and [DateTime]::UtcNow-ge $nextLaunch){
         $nextLaunch=[DateTime]::UtcNow.AddSeconds(10)
         $powerShell=Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $pendingGui=Start-Process -FilePath $powerShell -ArgumentList @('-NoLogo','-NoProfile','-STA','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File',('"'+(Join-Path $info.AppDir 'runtime\start-widget.ps1')+'"'),'-WidgetPath',('"'+(Join-Path $info.AppDir 'widget.ps1')+'"')) -WindowStyle Hidden -PassThru
+        $guiPsi=New-Object Diagnostics.ProcessStartInfo
+        $guiPsi.FileName=$powerShell
+        $guiPsi.Arguments=('-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "'+(Join-Path $info.AppDir 'runtime\start-widget.ps1')+'" -WidgetPath "'+(Join-Path $info.AppDir 'widget.ps1')+'"')
+        $guiPsi.WorkingDirectory=$info.AppDir
+        $guiPsi.UseShellExecute=$false
+        $guiPsi.CreateNoWindow=$true
+        $guiPsi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+        $pendingGui=[Diagnostics.Process]::Start($guiPsi)
       }
       if([DateTime]::UtcNow-ge $nextStatus){
         Write-WidgetSupervisorJson (Join-Path $info.DataDir 'supervisor-status.json') @{pid=$PID;processStartedAt=$processStartedAt;at=[DateTime]::UtcNow.ToString('o');mainWindows=$hosts.Count;visibleWindows=$visible.Count;paused=$paused;widgetRunning=$running;taskName=$info.TaskName}

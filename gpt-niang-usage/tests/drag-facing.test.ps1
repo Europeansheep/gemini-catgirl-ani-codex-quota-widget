@@ -1,4 +1,4 @@
-param([string]$WidgetSource,[string]$ResultFile)
+﻿param([string]$WidgetSource,[string]$ResultFile)
 $ErrorActionPreference='Stop';$app=Split-Path $PSScriptRoot -Parent
 if(!$WidgetSource){$WidgetSource=Join-Path $app 'widget.ps1'}
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml

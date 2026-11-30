@@ -1,4 +1,4 @@
-Add-Type -AssemblyName WindowsBase
+﻿Add-Type -AssemblyName WindowsBase
 if(!('GptWidgetOcclusionRecovery' -as [type])){
 Add-Type -TypeDefinition @'
 using System;

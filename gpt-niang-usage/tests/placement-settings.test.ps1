@@ -1,4 +1,4 @@
-param([string]$AppUnderTest=(Split-Path $PSScriptRoot -Parent),[string]$ResultPath)
+﻿param([string]$AppUnderTest=(Split-Path $PSScriptRoot -Parent),[string]$ResultPath)
 $ErrorActionPreference='Stop'
 . (Join-Path $AppUnderTest 'runtime\update-common.ps1')
 function Get-FileHash {throw 'Get-FileHash module is unavailable in this fixture.'}

@@ -1,4 +1,4 @@
-param([string]$ResultFile)
+﻿param([string]$ResultFile)
 $ErrorActionPreference='Stop';$app=Split-Path $PSScriptRoot -Parent
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $app 'runtime/music.ps1'))))
 $script:widgetMusic=[pscustomobject]@{Enabled=$true;ColorEnabled=$false;draws=0}

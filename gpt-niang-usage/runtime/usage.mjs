@@ -23,7 +23,7 @@ function normalizeIndividual(raw) {
     ?(total>0 && amountUsed!==null?Math.max(0,100*(1-amountUsed/total)):null)
     :(typeof supplied==='number' && Number.isFinite(supplied) && supplied>=0 && supplied<=100?supplied:null);
   if(remaining===null)return null;
-  return {kind:'individual',label:'个人额度',minutes:null,used:100-remaining,remaining,
+  return {kind:'individual',label:'個人額度',minutes:null,used:100-remaining,remaining,
     resetsAt:resetTime(raw.resetsAt),total,amountUsed,
     amountRemaining:total!==null && amountUsed!==null?Math.max(0,total-amountUsed):null};
 }
@@ -31,7 +31,7 @@ function normalizeIndividual(raw) {
 export function normalizeLimits(result, now=Date.now()) {
   const hasBuckets=result && Object.hasOwn(result,'rateLimitsByLimitId') && result.rateLimitsByLimitId!==null;
   const limit = hasBuckets ? result.rateLimitsByLimitId?.codex : result?.rateLimits;
-  if(!limit || typeof limit!=='object' || Array.isArray(limit))return {ok:false,queryOk:false,source:'official',observedAt:now,...identifyPlan(null,null),windows:[],errorCode:'INVALID_LIMITS',error:'Codex 额度接口未返回有效额度数据'};
+  if(!limit || typeof limit!=='object' || Array.isArray(limit))return {ok:false,queryOk:false,source:'official',observedAt:now,...identifyPlan(null,null),windows:[],errorCode:'INVALID_LIMITS',error:'Codex 額度接口未返回有效額度資料'};
   const windows = [];
   let invalid=false;
   for (const key of ['primary','secondary']) {
@@ -50,7 +50,7 @@ export function normalizeLimits(result, now=Date.now()) {
     const individual=normalizeIndividual(limit.individualLimit);
     if(individual)windows.unshift(individual);else invalid=true;
   }
-  return {ok:windows.length>0,queryOk:!invalid,source:'official',observedAt:now,...identifyPlan(null,limit.planType),windows,...(invalid?{errorCode:'INVALID_WINDOWS',error:'Codex 额度接口返回的窗口数据不完整'}:windows.length===0?{errorCode:'NO_WINDOWS',error:'当前账户未提供可显示的额度窗口'}:{})};
+  return {ok:windows.length>0,queryOk:!invalid,source:'official',observedAt:now,...identifyPlan(null,limit.planType),windows,...(invalid?{errorCode:'INVALID_WINDOWS',error:'Codex 額度接口返回的視窗資料不完整'}:windows.length===0?{errorCode:'NO_WINDOWS',error:'當前帳戶未提供可顯示的額度視窗'}:{})};
 }
 
 // Only a fingerprint of public account/read identity fields is persisted.
@@ -109,93 +109,199 @@ export function resolveCodexExecutable(configuredPath,{env=process.env,platform=
 }
 
 // Only three read-only protocol methods are sent. There is no thread or model call.
-export function readUsage(cli, {timeoutMs=18000,fallbackTimeoutMs=10000,spawnProcess=spawn,onAccount=()=>{}}={}) {
-  return new Promise(resolve=>{
-    let finished=false,proc,lines,accountKey=null,account=null,planInfo=identifyPlan(null,null),expectedId=1,directFallback=false;
-    const failure=(error,errorCode)=>({ok:false,queryOk:false,error,windows:[],...planInfo,accountKey,clearPrevious:!accountKey,...(errorCode?{errorCode}:{})});
-    const stopChild=()=>{try{proc?.stdin.end();proc?.kill();}catch{}};
-    const finish=data=>{
-      if(finished)return; finished=true; clearTimeout(timer);
-      lines?.close();
-      process.removeListener('exit',stopChild);
-      stopChild();
-      resolve(data);
+const NON_RETRYABLE_SPAWN_ERRORS=new Set(['ENOENT','EACCES','EPERM','EISDIR','ENOTDIR']);
+const RENAME_RETRY_CODES=new Set(['EPERM','EBUSY','EACCES']);
+const RENAME_WAIT_ARRAY=typeof SharedArrayBuffer==='function'?new Int32Array(new SharedArrayBuffer(4)):null;
+
+export function createUsageClient({spawnProcess=spawn}={}) {
+  let session=null;
+  let disposed=false;
+  let queue=Promise.resolve();
+  const closeSession=(target,abortMessage=null)=>{
+    if(!target || target.closed)return;
+    target.closed=true;
+    if(session===target)session=null;
+    const pending=target.active;
+    target.active=null;
+    try{target.lines?.close();}catch{}
+    if(target.onProcessExit)process.removeListener('exit',target.onProcessExit);
+    try{target.proc?.stdin.end();target.proc?.kill();}catch{}
+    if(abortMessage && pending)pending.onTransportFailure(abortMessage,null,false);
+  };
+  const openSession=cli=>{
+    const proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+    const target={cli,proc,lines:null,initialized:false,nextId:1,active:null,closed:false,onProcessExit:null};
+    target.onProcessExit=()=>closeSession(target,'Codex 額度服務已結束');
+    process.once('exit',target.onProcessExit);
+    const failTransport=(message,errorCode=null,retryable=true)=>{
+      if(target.closed)return;
+      const pending=target.active;
+      target.active=null;
+      closeSession(target);
+      pending?.onTransportFailure(message,errorCode,retryable);
     };
-    let timer=setTimeout(()=>finish(failure('查询超时，稍后重试')),timeoutMs);
-    try{proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});}
-    catch{finish(failure('Codex 额度服务暂不可用'));return;}
-    process.once('exit',stopChild);
     proc.stderr.on('data',()=>{}).on('error',()=>{});
-    proc.on('error',error=>finish(failure(error.code==='ENOENT'?'未找到 Codex 程序，请检查客户端安装':'无法启动 Codex 额度服务',error.code)));
-    proc.on('close',()=>finish(failure('Codex 额度服务已结束')));
-    proc.stdout.on('error',()=>finish(failure('Codex 额度连接已结束')));
-    proc.stdin.on('error',()=>finish(failure('Codex 额度连接已结束')));
-    const send=data=>{try{proc.stdin.write(JSON.stringify(data)+'\n');}catch{finish(failure('额度连接不可用'));}};
-    lines=readline.createInterface({input:proc.stdout});
-    lines.on('line',line=>{
-      if(finished)return;
-      if(line.length>2*1024*1024)return;
-      let m;try{m=JSON.parse(line);}catch{return;}
-      if(!m || typeof m!=='object' || Array.isArray(m))return;
-      if(m.id!==expectedId)return;
-      if(m.id===1){
-        if(m.error)return finish(failure('Codex 额度接口未就绪'));
-        expectedId=null;
-        send({method:'initialized',params:{}});
-        expectedId=2;
-        send({id:2,method:'account/read',params:{refreshToken:false}});
-      } else if(m.id===2){
-        if(m.error){
-          const message=typeof m.error.message==='string'?m.error.message.trim().toLowerCase():'';
-          if(m.error.code!==-32603 || message!=='workspace routing discovery timed out')return finish(failure('暂时无法读取登录状态'));
-          // The official quota response can still be available during routing
-          // discovery failures. Clear the old identity before attempting it.
-          try{onAccount(null);}catch{return finish(failure('无法保存账户切换状态'));}
-          directFallback=true;expectedId=3;
-          clearTimeout(timer);timer=setTimeout(()=>finish(failure('查询超时，稍后重试')),fallbackTimeoutMs);
-          send({id:3,method:'account/rateLimits/read',params:{}});
-          return;
-        }
-        const type=m.result?.account?.type;
-        account=m.result?.account;
-        planInfo=identifyPlan(account?.planType,null,type??null);
-        // Account details and credentials are neither stored nor displayed.
-        if(type!=='chatgpt' && type!=='chatgptAuthTokens')return finish(failure('请在 Codex 中使用 ChatGPT 账号登录（API Key 不提供订阅额度）','AUTH_MODE_UNSUPPORTED'));
-        accountKey=accountFingerprint(m.result.account);
-        try{onAccount(accountKey);}catch{return finish(failure('无法保存账户切换状态'));}
-        expectedId=3;
-        send({id:3,method:'account/rateLimits/read',params:{}});
-      } else if(m.id===3){
-        if(m.error)return finish(failure('暂时无法读取额度，请检查登录状态或稍后重试','RATE_LIMITS_READ_FAILED'));
-        if(directFallback){
-          // accountId comes from the official quota response, not from local
-          // credentials. It must be present, but is never stored or exposed.
-          const id=m.result?.accountId;
-          if(typeof id!=='string' || !id.trim() || id.length>1024 || /[\x00-\x1f\x7f]/.test(id))return finish(failure('暂时无法读取登录状态'));
-          const data=normalizeLimits(m.result);
-          // A workspace identifier is not a verified user identity. A fresh
-          // result may be displayed, but must not authorize stale reuse.
-          data.clearPrevious=true;data.accountKey=null;data.accountVerified=false;
-          return finish(data);
-        }
-        const data=normalizeLimits(m.result);
-        planInfo=identifyPlan(account?.planType,data.plan,account?.type);
-        Object.assign(data,planInfo);
-        const currentKey=accountFingerprint({...account,planType:data.plan});
-        if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return finish(failure('无法保存套餐切换状态'));}}
-        data.clearPrevious=(data.queryOk && !data.ok) || !accountKey;
-        data.accountKey=accountKey;
-        finish(data);
-      }
+    proc.on('error',error=>{
+      const code=error?.code??null;
+      const retryable=!NON_RETRYABLE_SPAWN_ERRORS.has(code);
+      failTransport(code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',code,retryable);
     });
-    send({id:1,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘额度挂件',version:pluginVersion}}});
+    proc.on('close',()=>failTransport('Codex 額度服務已結束',null,true));
+    proc.stdout.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
+    proc.stdin.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
+    target.lines=readline.createInterface({input:proc.stdout});
+    target.lines.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
+    target.lines.on('close',()=>failTransport('Codex 額度連接已結束',null,true));
+    target.lines.on('line',line=>{target.active?.onLine(line);});
+    session=target;
+    return target;
+  };
+  const queryOnce=(target,{timeoutMs,fallbackTimeoutMs=10000,onAccount})=>new Promise(resolve=>{
+    let finished=false,accountKey=null,account=null,planInfo=identifyPlan(null,null),expectedId=null,stage=null,directFallback=false;
+    const failure=(error,errorCode)=>({ok:false,queryOk:false,error,windows:[],...planInfo,accountKey,clearPrevious:!accountKey,...(errorCode?{errorCode}:{})});
+    const done=(data,{retryableTransport=false,dropSession=false}={})=>{
+      if(finished)return;
+      finished=true;
+      clearTimeout(timer);
+      if(target.active===active)target.active=null;
+      if(dropSession)closeSession(target);
+      resolve({data,retryableTransport});
+    };
+    let timer=setTimeout(()=>done(failure('查詢超時，稍後重試'),{dropSession:true}),timeoutMs);
+    const send=data=>{
+      try{target.proc.stdin.write(JSON.stringify(data)+'\n');}
+      catch{done(failure('額度連接不可用'),{retryableTransport:true,dropSession:true});}
+    };
+    const sendAccountRead=()=>{
+      stage='account';
+      expectedId=target.nextId++;
+      send({id:expectedId,method:'account/read',params:{refreshToken:false}});
+    };
+    const active={
+      onTransportFailure:(message,errorCode,retryable)=>done(failure(message,errorCode),{retryableTransport:Boolean(retryable) && !disposed}),
+      onLine:line=>{
+        if(finished)return;
+        if(line.length>2*1024*1024)return;
+        let m;try{m=JSON.parse(line);}catch{return;}
+        if(!m || typeof m!=='object' || Array.isArray(m))return;
+        if(m.id!==expectedId)return;
+        if(stage==='initialize'){
+          if(m.error)return done(failure('Codex 額度接口未就緒'),{dropSession:true});
+          target.initialized=true;
+          expectedId=null;
+          send({method:'initialized',params:{}});
+          sendAccountRead();
+        } else if(stage==='account'){
+          if(m.error){
+            const message=typeof m.error.message==='string'?m.error.message.trim().toLowerCase():'';
+            if(m.error.code!==-32603 || message!=='workspace routing discovery timed out')return done(failure('暫時無法讀取登入狀態'));
+            // The official quota response can still be available during routing
+            // discovery failures. Clear the old identity before attempting it.
+            try{onAccount(null);}catch{return done(failure('無法儲存帳戶切換狀態'));}
+            directFallback=true;
+            stage='limits';
+            expectedId=target.nextId++;
+            clearTimeout(timer);
+            timer=setTimeout(()=>done(failure('查詢超時，稍後重試'),{dropSession:true}),fallbackTimeoutMs);
+            send({id:expectedId,method:'account/rateLimits/read',params:{}});
+            return;
+          }
+          const type=m.result?.account?.type;
+          account=m.result?.account;
+          planInfo=identifyPlan(account?.planType,null,type??null);
+          // Account details and credentials are neither stored nor displayed.
+          if(type!=='chatgpt' && type!=='chatgptAuthTokens')return done(failure('請在 Codex 中使用 ChatGPT 帳號登錄（API Key 不提供訂閱額度）','AUTH_MODE_UNSUPPORTED'));
+          accountKey=accountFingerprint(m.result.account);
+          try{onAccount(accountKey);}catch{return done(failure('無法儲存帳戶切換狀態'));}
+          stage='limits';
+          expectedId=target.nextId++;
+          send({id:expectedId,method:'account/rateLimits/read',params:{}});
+        } else if(stage==='limits'){
+          if(m.error)return done(failure('暫時無法讀取額度，請檢查登入狀態或稍後重試','RATE_LIMITS_READ_FAILED'));
+          if(directFallback){
+            // accountId comes from the official quota response, not from local
+            // credentials. It must be present, but is never stored or exposed.
+            const id=m.result?.accountId;
+            if(typeof id!=='string' || !id.trim() || id.length>1024 || /[\x00-\x1f\x7f]/.test(id))return done(failure('暫時無法讀取登入狀態'));
+            const data=normalizeLimits(m.result);
+            // A workspace identifier is not a verified user identity. A fresh
+            // result may be displayed, but must not authorize stale reuse.
+            data.clearPrevious=true;data.accountKey=null;data.accountVerified=false;
+            return done(data);
+          }
+          const data=normalizeLimits(m.result);
+          planInfo=identifyPlan(account?.planType,data.plan,account?.type);
+          Object.assign(data,planInfo);
+          const currentKey=accountFingerprint({...account,planType:data.plan});
+          if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return done(failure('無法儲存方案切換狀態'));}}
+          data.clearPrevious=(data.queryOk && !data.ok) || !accountKey;
+          data.accountKey=accountKey;
+          done(data);
+        }
+      }
+    };
+    target.active=active;
+    if(!target.initialized){
+      stage='initialize';
+      expectedId=target.nextId++;
+      send({id:expectedId,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘額度桌寵',version:pluginVersion}}});
+    } else {
+      sendAccountRead();
+    }
   });
+  const unavailable=(error='Codex 額度服務暫不可用')=>({ok:false,queryOk:false,error,windows:[],...identifyPlan(null,null),accountKey:null,clearPrevious:true});
+  const runRead=async (cli,{timeoutMs=18000,fallbackTimeoutMs=10000,onAccount=()=>{}}={})=>{
+    if(disposed)return unavailable('Codex 額度服務已結束');
+    const startedAt=Date.now();
+    const canReuse=Boolean(session && !session.closed && session.cli===cli && !session.proc.killed && session.proc.exitCode==null);
+    if(!canReuse){
+      closeSession(session);
+      try{openSession(cli);}catch{return unavailable();}
+    }
+    const first=await queryOnce(session,{timeoutMs,fallbackTimeoutMs,onAccount});
+    if(canReuse && first.retryableTransport && !disposed){
+      const remainingMs=timeoutMs-(Date.now()-startedAt);
+      if(remainingMs>250){
+        closeSession(session);
+        try{openSession(cli);}catch{return unavailable();}
+        const retried=await queryOnce(session,{timeoutMs:remainingMs,fallbackTimeoutMs,onAccount});
+        return retried.data;
+      }
+    }
+    return first.data;
+  };
+  return {
+    read(cli,options={}) {
+      const task=queue.then(()=>runRead(cli,options));
+      queue=task.then(()=>{},()=>{});
+      return task;
+    },
+    close() {
+      disposed=true;
+      closeSession(session,'Codex 額度服務已結束');
+    }
+  };
+}
+
+export async function readUsage(cli, {timeoutMs=18000,fallbackTimeoutMs=10000,spawnProcess=spawn,onAccount=()=>{}}={}) {
+  const client=createUsageClient({spawnProcess});
+  try{return await client.read(cli,{timeoutMs,fallbackTimeoutMs,onAccount});}
+  finally{client.close();}
 }
 
 export function atomicJson(file,data) {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   const tmp=file+'.'+process.pid+'.'+randomUUID()+'.tmp';
-  try{fs.writeFileSync(tmp,JSON.stringify(data,null,2)+'\n');fs.renameSync(tmp,file);}
+  try{
+    fs.writeFileSync(tmp,JSON.stringify(data,null,2)+'\n');
+    for(let attempt=1;attempt<=4;attempt++){
+      try{fs.renameSync(tmp,file);return;}
+      catch(error){
+        if(attempt===4 || !RENAME_RETRY_CODES.has(error?.code))throw error;
+        if(RENAME_WAIT_ARRAY)Atomics.wait(RENAME_WAIT_ARRAY,0,0,10*attempt);
+      }
+    }
+  }
   finally{try{fs.unlinkSync(tmp);}catch{}}
 }
 

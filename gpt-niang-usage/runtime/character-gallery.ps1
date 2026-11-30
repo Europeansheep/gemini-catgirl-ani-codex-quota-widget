@@ -18,7 +18,7 @@
     $title.TextTrimming=[Windows.TextTrimming]::CharacterEllipsis;$title.MaxWidth=190;$panel.Children.Add($title)|Out-Null
     $detail=[Windows.Controls.TextBlock]::new();$detail.HorizontalAlignment=[Windows.HorizontalAlignment]::Center;$detail.FontSize=11.5
     $detail.Foreground=[Windows.Media.BrushConverter]::new().ConvertFromString('#917BA1')
-    $detail.Text=if(!$button.IsEnabled){'图片不可用'}elseif($character.id-eq $script:characterId){'✓ 当前使用'}elseif($character.kind-eq 'custom'){'我的导入'}else{'内置角色'}
+    $detail.Text=if(!$button.IsEnabled){'圖片不可用'}elseif($character.id-eq $script:characterId){'✓ 當前使用'}elseif($character.kind-eq 'custom'){'我的匯入'}else{'內建角色'}
     $panel.Children.Add($detail)|Out-Null;$button.Content=$panel
     $button.Add_Click({param($sender,$event)
       try{$null=Set-WidgetCharacter ([string]$sender.Tag);Update-WidgetSettingsMenu;$script:characterGallery.Close()}
@@ -28,7 +28,7 @@
     $card.Children.Add($button)|Out-Null
     if($character.kind-eq 'custom'){
       $remove=[Windows.Controls.Button]::new();$remove.Style=$gallery.Resources['GalleryIcon'];$remove.Content=New-WidgetGalleryIcon 'remove';$remove.Tag=$character.id;$remove.Uid='remove'
-      $remove.ToolTip='移除导入的角色';$remove.HorizontalAlignment=[Windows.HorizontalAlignment]::Right;$remove.VerticalAlignment=[Windows.VerticalAlignment]::Top
+      $remove.ToolTip='移除匯入的角色';$remove.HorizontalAlignment=[Windows.HorizontalAlignment]::Right;$remove.VerticalAlignment=[Windows.VerticalAlignment]::Top
       $remove.Margin=[Windows.Thickness]::new(0,7,7,0)
       [Windows.Automation.AutomationProperties]::SetName($remove,('移除 '+$character.name))
       $remove.Add_Click({param($sender,$event)
@@ -43,7 +43,7 @@
   $addCard=[Windows.Controls.Grid]::new();$addCard.Tag='add-character';$addCard.Height=216;$addCard.Margin=[Windows.Thickness]::new(0,0,12,12)
   $add=[Windows.Controls.Button]::new();$add.Style=$gallery.Resources['CharacterCard'];$add.Tag='add-character'
   $add.Background=[Windows.Media.BrushConverter]::new().ConvertFromString('#F5EFFA')
-  $add.ToolTip='添加形象：PNG / JPG / BMP / GIF（第一帧）；上限 20 MB、4096 边长及 1600 万像素。'
+  $add.ToolTip='添加形象：PNG / JPG / BMP / GIF（第一幀）；上限 20 MB、4096 邊長及 1600 萬像素。'
   [Windows.Automation.AutomationProperties]::SetName($add,'添加形象')
   $addPanel=[Windows.Controls.StackPanel]::new();$addPanel.VerticalAlignment=[Windows.VerticalAlignment]::Center
   $circle=[Windows.Controls.Border]::new();$circle.Width=54;$circle.Height=54;$circle.CornerRadius=[Windows.CornerRadius]::new(27)
@@ -75,8 +75,8 @@ function New-WidgetGalleryIcon([ValidateSet('close','remove','add')][string]$Kin
 }
 
 function Open-WidgetCharacterPicker {
-  $picker=[Microsoft.Win32.OpenFileDialog]::new();$picker.Title='选择角色图片'
-  $picker.Filter='角色图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif';$picker.Multiselect=$false;$picker.CheckFileExists=$true
+  $picker=[Microsoft.Win32.OpenFileDialog]::new();$picker.Title='選擇角色圖片'
+  $picker.Filter='角色圖片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)|*.png;*.jpg;*.jpeg;*.bmp;*.gif';$picker.Multiselect=$false;$picker.CheckFileExists=$true
   if($picker.ShowDialog($script:characterGallery)-eq $true){Import-WidgetGalleryCharacter $picker.FileName}
 }
 
@@ -92,7 +92,7 @@ function Remove-WidgetGalleryCharacter([string]$Id) {
     throw $failure
   }
   Update-WidgetCharacterGallery;Update-WidgetSettingsMenu
-  $script:characterGallery.FindName('CharacterFeedback').Text='已移除 '+$removed.name+'，可随时撤销。'
+  $script:characterGallery.FindName('CharacterFeedback').Text='已移除 '+$removed.name+'，可隨時撤銷。'
 }
 
 function Import-WidgetGalleryCharacter([string]$SourcePath) {
@@ -106,7 +106,7 @@ function Open-WidgetCharacterGallery {
   if($script:characterGallery -and $script:characterGallery.IsVisible){$script:characterGallery.Activate()|Out-Null;return}
   $gallery=[Windows.Markup.XamlReader]::Parse(@'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="GPT 娘 · 选择你喜欢的形象" Width="610" Height="560" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
+ Title="GPT 娘 · 選擇你喜歡的形象" Width="610" Height="560" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True"
  ShowInTaskbar="False" FontFamily="Microsoft YaHei UI" FontSize="14" Background="Transparent" WindowStartupLocation="CenterOwner">
  <Window.Resources>
   <Style x:Key="CharacterCard" TargetType="Button">
@@ -160,17 +160,17 @@ function Open-WidgetCharacterGallery {
   <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid Margin="0,0,0,18"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <Border x:Name="TitleDragArea" Background="Transparent" Cursor="SizeAll">
-     <TextBlock Text="选择你喜欢的形象" FontSize="22" FontWeight="SemiBold" Foreground="#443552"/>
+     <TextBlock Text="選擇你喜歡的形象" FontSize="22" FontWeight="SemiBold" Foreground="#443552"/>
     </Border>
-    <Button x:Name="CloseGallery" Grid.Column="1" Style="{StaticResource GalleryIcon}" VerticalAlignment="Center" ToolTip="关闭（Esc）"/>
+    <Button x:Name="CloseGallery" Grid.Column="1" Style="{StaticResource GalleryIcon}" VerticalAlignment="Center" ToolTip="關閉（Esc）"/>
    </Grid>
    <ScrollViewer x:Name="CharacterScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
     <UniformGrid x:Name="CharacterCards" Columns="2" VerticalAlignment="Top"/>
    </ScrollViewer>
    <StackPanel Grid.Row="2" Margin="0,12,4,0">
     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <TextBlock x:Name="CharacterFeedback" Foreground="#745A98" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Text="添加新形象时，推荐使用透明背景PNG"/>
-     <Button x:Name="UndoRemoval" Grid.Column="1" Content="撤销移除" Style="{StaticResource GalleryButton}" Visibility="Collapsed" Margin="10,0,0,0"/>
+     <TextBlock x:Name="CharacterFeedback" Foreground="#745A98" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap" Text="添加新形象時，推薦使用透明背景PNG"/>
+     <Button x:Name="UndoRemoval" Grid.Column="1" Content="撤銷移除" Style="{StaticResource GalleryButton}" Visibility="Collapsed" Margin="10,0,0,0"/>
     </Grid>
    </StackPanel>
   </Grid>
@@ -187,7 +187,7 @@ function Open-WidgetCharacterGallery {
   $gallery.FindName('UndoRemoval').Add_Click({
     try{
       $restored=Restore-WidgetCharacter $script:dataDir $script:galleryLastRemovedId
-      Update-WidgetCharacterGallery;$script:characterGallery.FindName('CharacterFeedback').Text='已恢复 '+$restored.name+'，点选即可使用。'
+      Update-WidgetCharacterGallery;$script:characterGallery.FindName('CharacterFeedback').Text='已恢復 '+$restored.name+'，點選即可使用。'
     }catch{$script:characterGallery.FindName('CharacterFeedback').Text=$_.Exception.Message}
   })
   $gallery.FindName('CloseGallery').Add_Click({$script:characterGallery.Close()})

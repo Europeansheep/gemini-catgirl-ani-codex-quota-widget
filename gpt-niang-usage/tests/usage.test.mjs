@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {normalizeLimits,freshness,readUsage,accountFingerprint} from '../runtime/usage.mjs';
+import {normalizeLimits,freshness,readUsage,createUsageClient,accountFingerprint} from '../runtime/usage.mjs';
 import {mergeUsageSnapshot} from '../runtime/refresh-queue.mjs';
 const w=(used=10,mins=300)=>({usedPercent:used,windowDurationMins:mins,resetsAt:2000000000});
 const individual=(overrides={})=>({limit:'4000',used:'2082.8820300102234',remainingPercent:48,resetsAt:2000000000,...overrides});
@@ -13,7 +13,7 @@ test('Business personal cap works without primary or secondary windows',()=>{
   assert.equal(r.ok,true);assert.equal(r.queryOk,true);assert.equal(r.plan,'business');
   assert.equal(r.windows.length,1);
   const q=r.windows[0];
-  assert.equal(q.kind,'individual');assert.equal(q.label,'个人额度');assert.equal(q.minutes,null);
+  assert.equal(q.kind,'individual');assert.equal(q.label,'個人額度');assert.equal(q.minutes,null);
   assert.equal(q.remaining,48);assert.equal(q.used,52);assert.equal(q.total,4000);
   assert.equal(q.amountUsed,2082.8820300102234);assert.equal(q.amountRemaining,4000-q.amountUsed);
   assert.equal(q.resetsAt,2000000000);
@@ -133,7 +133,7 @@ test('account read protocol error clears a snapshot whose account cannot be veri
   const previous=normalizeLimits({rateLimits:{primary:w(12)}},1000);
   const snapshot=mergeUsageSnapshot(previous,response,2000);
   assert.equal(snapshot.ok,false);assert.deepEqual(snapshot.windows,[]);assert.equal(snapshot.checkedAt,2000);
-  assert.equal(snapshot.error,'暂时无法读取登录状态');
+  assert.equal(snapshot.error,'暫時無法讀取登入狀態');
 });
 
 function routingTimeoutServer(quotaResponse) {
@@ -186,7 +186,7 @@ test('routing timeout fallback reports quota failures and remains bounded',async
   assert.equal(result.ok,false);assert.equal(result.clearPrevious,true);assert.deepEqual(result.windows,[]);
   const hanging=routingTimeoutServer(undefined);
   const timed=await readUsage('fake-codex',{spawnProcess:hanging.spawnProcess,timeoutMs:1000,fallbackTimeoutMs:25});
-  assert.equal(timed.ok,false);assert.equal(timed.clearPrevious,true);assert.match(timed.error,/超时/);
+  assert.equal(timed.ok,false);assert.equal(timed.clearPrevious,true);assert.match(timed.error,/超[時时]/);
 });
 
 test('a missing reset keeps the valid percentage and does not invent expiry',()=>{
@@ -258,7 +258,7 @@ test('non-object JSON protocol messages are ignored without crashing the worker'
     return proc;
   };
   const result=await readUsage('fake-codex',{spawnProcess,timeoutMs:25});
-  assert.equal(result.ok,false);assert.equal(result.clearPrevious,true);assert.match(result.error,/超时/);
+  assert.equal(result.ok,false);assert.equal(result.clearPrevious,true);assert.match(result.error,/超時/);
 });
 
 test('out-of-order quota responses cannot bypass account verification',async()=>{
@@ -296,4 +296,193 @@ test('MCP rejects malformed input without crashing and still serves read-only pr
   assert.equal(responses.find(response=>response.id===1).result.serverInfo.name,'gpt-niang-usage');
   assert.deepEqual(responses.find(response=>response.id===2).result,{});
   assert.equal(responses.find(response=>response.id===3).result.tools[0].name,'get_codex_usage');
+});
+
+test('persistent usage client reuses one app-server process, reconnects on drop, and switches on cli path change',async()=>{
+  const account={type:'chatgpt',email:'reuse@example.test',planType:'plus'};
+  const spawned=[];
+  const killed=[];
+  let usedPercent=20;
+  const spawnProcess=(cli)=>{
+    const index=spawned.length;
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;killed.push({index,cli});};
+    const methods=[];
+    spawned.push({index,cli,proc,methods});
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        methods.push(req.method);
+        if(req.id===undefined)continue;
+        const result=req.method==='initialize'?{}
+          :req.method==='account/read'?{account}
+          :{rateLimits:{planType:'plus',primary:w(usedPercent)}};
+        queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result})+'\n'));
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  try{
+    const r1=await client.read('codex-v1');
+    usedPercent=35;
+    const r2=await client.read('codex-v1');
+    assert.equal(spawned.length,1);
+    assert.equal(r1.ok,true);assert.equal(r1.windows[0].remaining,80);
+    assert.equal(r2.ok,true);assert.equal(r2.windows[0].remaining,65);
+    assert.deepEqual(spawned[0].methods,['initialize','initialized','account/read','account/rateLimits/read','account/read','account/rateLimits/read']);
+
+    // Simulate the persistent process dropping while idle; next read should transparently reconnect.
+    spawned[0].proc.exitCode=1;
+    spawned[0].proc.emit('close',1);
+    usedPercent=40;
+    const r3=await client.read('codex-v1');
+    assert.equal(spawned.length,2);
+    assert.equal(r3.ok,true);assert.equal(r3.windows[0].remaining,60);
+
+    // Changing CLI executable path must close the previous session and spawn the new path.
+    usedPercent=50;
+    const r4=await client.read('codex-v2');
+    assert.equal(spawned.length,3);
+    assert.equal(spawned[2].cli,'codex-v2');
+    assert.equal(r4.ok,true);assert.equal(r4.windows[0].remaining,50);
+    assert.ok(killed.some(entry=>entry.index===1 && entry.cli==='codex-v1'));
+  }finally{
+    client.close();
+  }
+  assert.ok(killed.some(entry=>entry.index===2 && entry.cli==='codex-v2'));
+});
+
+test('persistent usage client retries once on mid-query drop, recovers after timeout, and avoids exit listener leaks',async()=>{
+  const account={type:'chatgpt',email:'recover@example.test',planType:'plus'};
+  const baselineExitListeners=process.listenerCount('exit');
+  let spawns=0;
+  let behavior='ok';
+  const spawnProcess=()=>{
+    const id=++spawns;
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;};
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        if(req.id===undefined)continue;
+        if(req.method==='initialize'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{}})+'\n'));
+        } else if(req.method==='account/read'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{account}})+'\n'));
+        } else if(req.method==='account/rateLimits/read'){
+          if(behavior==='drop-mid-query' && id===1){
+            behavior='ok';
+            queueMicrotask(()=>{proc.exitCode=1;proc.emit('close',1);});
+          } else if(behavior==='hang'){
+            // Intentionally never reply to trigger timeout and session drop.
+          } else {
+            queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{rateLimits:{planType:'plus',primary:w(25)}}})+'\n'));
+          }
+        }
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  try{
+    const r1=await client.read('codex-a');
+    assert.equal(r1.ok,true);assert.equal(spawns,1);
+
+    // Mid-query drop on reused session should reconnect once and succeed transparently.
+    behavior='drop-mid-query';
+    const r2=await client.read('codex-a');
+    assert.equal(r2.ok,true);assert.equal(r2.windows[0].remaining,75);assert.equal(spawns,2);
+
+    // Timeout must drop the hung session so the next call recovers on a fresh process.
+    behavior='hang';
+    const r3=await client.read('codex-a',{timeoutMs:40});
+    assert.equal(r3.ok,false);assert.match(r3.error,/超時/);
+    behavior='ok';
+    const r4=await client.read('codex-a');
+    assert.equal(r4.ok,true);assert.equal(spawns,3);
+  }finally{
+    client.close();
+  }
+  assert.equal(process.listenerCount('exit'),baselineExitListeners);
+});
+
+test('persistent usage client handles stdout EIO, stdout EOF, immediate close cancellation, and concurrent read serialization',async()=>{
+  const account={type:'chatgpt',email:'hardening@example.test',planType:'plus'};
+  let spawns=0;
+  let mode='ok';
+  const idsBySpawn=[];
+  const spawnProcess=()=>{
+    const id=++spawns;
+    const ids=[];
+    idsBySpawn.push(ids);
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;};
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        if(req.id===undefined)continue;
+        ids.push(req.id);
+        if(req.method==='initialize'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{}})+'\n'));
+        } else if(req.method==='account/read'){
+          if(mode==='stdout-eio' && id===1){
+            mode='ok';
+            queueMicrotask(()=>proc.stdout.emit('error',Object.assign(new Error('io'),{code:'EIO'})));
+          } else if(mode==='stdout-eof' && id===2){
+            mode='ok';
+            queueMicrotask(()=>proc.stdout.end());
+          } else if(mode==='hang-for-close'){
+            // Never reply; client.close() must settle promptly without spawning a retry.
+          } else {
+            queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{account}})+'\n'));
+          }
+        } else if(req.method==='account/rateLimits/read'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{rateLimits:{planType:'plus',primary:w(30)}}})+'\n'));
+        }
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  // Concurrent reads serialize cleanly on one session with strictly increasing IDs.
+  const [c1,c2]=await Promise.all([client.read('codex-a'),client.read('codex-a')]);
+  assert.equal(c1.ok,true);assert.equal(c2.ok,true);assert.equal(spawns,1);
+  assert.deepEqual(idsBySpawn[0],[1,2,3,4,5]);
+
+  // stdout EIO must not crash via readline and should transparently reconnect once.
+  mode='stdout-eio';
+  const afterEio=await client.read('codex-a');
+  assert.equal(afterEio.ok,true);assert.equal(spawns,2);
+
+  // stdout EOF without process exit must trigger prompt reconnect instead of hanging until timeout.
+  mode='stdout-eof';
+  const afterEof=await client.read('codex-a',{timeoutMs:2000});
+  assert.equal(afterEof.ok,true);assert.equal(spawns,3);
+
+  // client.close() settles an in-flight read immediately and prevents any retry spawn.
+  mode='hang-for-close';
+  const started=Date.now();
+  const pending=client.read('codex-a',{timeoutMs:10000});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  client.close();
+  const cancelled=await pending;
+  assert.equal(cancelled.ok,false);
+  assert.ok(Date.now()-started<1000,'close() must settle in-flight query without waiting for timeout');
+  assert.equal(spawns,3,'close() must not trigger a reconnect spawn');
 });

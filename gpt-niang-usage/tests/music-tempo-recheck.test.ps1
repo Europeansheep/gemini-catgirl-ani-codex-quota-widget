@@ -1,4 +1,4 @@
-param([string]$ResultFile,[string]$AppDirectory=(Split-Path $PSScriptRoot -Parent))
+﻿param([string]$ResultFile,[string]$AppDirectory=(Split-Path $PSScriptRoot -Parent))
 $ErrorActionPreference='Stop'
 $helper=@'
 public sealed class TempoRecheckResult {

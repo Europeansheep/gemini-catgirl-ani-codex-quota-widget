@@ -1,4 +1,4 @@
-param([string]$AppRoot,[string]$ResultFile)
+﻿param([string]$AppRoot,[string]$ResultFile)
 $ErrorActionPreference='Stop'
 if(!$AppRoot){$AppRoot=Split-Path $PSScriptRoot -Parent}
 $source=[IO.File]::ReadAllText((Join-Path $AppRoot 'widget.ps1'),[Text.Encoding]::UTF8)

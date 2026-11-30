@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $config=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'installation.json') -Raw -Encoding UTF8|ConvertFrom-Json
 . (Join-Path $PSScriptRoot 'runtime\supervisor-task.ps1')
 . (Join-Path $PSScriptRoot 'runtime\update-common.ps1')

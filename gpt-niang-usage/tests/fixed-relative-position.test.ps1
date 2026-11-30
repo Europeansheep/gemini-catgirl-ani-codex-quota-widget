@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot,[string]$ResultFile)
+﻿param([string]$TestRoot=$PSScriptRoot,[string]$ResultFile)
 $Candidate=$true
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Windows.Forms

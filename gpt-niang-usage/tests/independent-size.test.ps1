@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot,[string]$PreviewDirectory)
+﻿param([string]$TestRoot=$PSScriptRoot,[string]$PreviewDirectory)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $appDir=Split-Path $TestRoot -Parent

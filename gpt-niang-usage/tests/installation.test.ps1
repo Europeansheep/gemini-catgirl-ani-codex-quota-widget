@@ -11,9 +11,12 @@ try{
   $null=New-Item -ItemType Directory -Path $programRoot
   $moved=Join-Path $programRoot 'moved [folder]'
   Copy-Item -LiteralPath $source -Destination $moved -Recurse
-  $metadata=Join-Path $programRoot '.agents\plugins'
-  $null=New-Item -ItemType Directory -Path $metadata -Force
-  Copy-Item -LiteralPath (Join-Path (Split-Path $source -Parent) '.agents\plugins\marketplace.json') -Destination $metadata
+  $parentMarketplace=Join-Path (Split-Path $source -Parent) '.agents\plugins\marketplace.json'
+  if(Test-Path -LiteralPath $parentMarketplace){
+    $metadata=Join-Path $programRoot '.agents\plugins'
+    $null=New-Item -ItemType Directory -Path $metadata -Force
+    Copy-Item -LiteralPath $parentMarketplace -Destination $metadata
+  }
   # Override only the copied test runtime; never claim the real user's stable launcher.
   $commonFile=Join-Path $moved 'runtime\update-common.ps1'
   $common=[IO.File]::ReadAllText($commonFile)

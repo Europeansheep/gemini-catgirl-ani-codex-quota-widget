@@ -1,4 +1,4 @@
-param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource)
+﻿param([string]$TestRoot=$PSScriptRoot,[string]$WidgetSource)
 $ErrorActionPreference='Stop'
 if(!$WidgetSource){$WidgetSource=Join-Path (Split-Path $TestRoot -Parent) 'widget.ps1'}
 . (Join-Path (Split-Path $WidgetSource -Parent) 'runtime\quotes.ps1')
@@ -111,6 +111,7 @@ Write-Output ('PASS: '+$cases+' host/desktop DPI cases preserve 100% size throug
 $script:followHost=$true;$script:testDpi=1.25
 $script:window|Add-Member ScriptMethod Hide {$this.IsVisible=$false}
 $script:window|Add-Member ScriptMethod Show {$this.IsVisible=$true}
+$script:window|Add-Member ScriptMethod UpdateLayout {}
 $script:frameWidth=2;$script:frameHeight=2
 $script:lastPosition=$null
 Tick-Widget

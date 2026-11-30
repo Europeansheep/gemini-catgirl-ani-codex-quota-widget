@@ -1,3 +1,32 @@
+﻿function Resolve-WidgetPhysicalPath([string]$Path) {
+  if(!('GptNiangPhysicalPath' -as [type])){Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class GptNiangPhysicalPath {
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+  static extern SafeFileHandle CreateFile(string path,uint access,uint share,IntPtr security,uint disposition,uint flags,IntPtr template);
+  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+  static extern uint GetFinalPathNameByHandle(SafeFileHandle handle,StringBuilder buffer,uint length,uint flags);
+  public static string Resolve(string path) {
+    using(var handle=CreateFile(path,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)) {
+      if(handle.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
+      var buffer=new StringBuilder(32768);
+      uint length=GetFinalPathNameByHandle(handle,buffer,(uint)buffer.Capacity,0);
+      if(length==0)throw new Win32Exception(Marshal.GetLastWin32Error());
+      if(length>=buffer.Capacity)throw new InvalidOperationException("Physical path exceeds buffer.");
+      string result=buffer.ToString();
+      if(result.StartsWith(@"\\?\UNC\",StringComparison.OrdinalIgnoreCase))return @"\\"+result.Substring(8);
+      return result.StartsWith(@"\\?\",StringComparison.Ordinal)?result.Substring(4):result;
+    }
+  }
+}
+'@}
+  return [GptNiangPhysicalPath]::Resolve([IO.Path]::GetFullPath($Path))
+}
+
 function Test-WidgetWritableDirectory([string]$Directory) {
   $existing=$Directory
   while(!(Test-Path -LiteralPath $existing)){$existing=Split-Path $existing -Parent;if(!$existing){throw 'Writable parent directory unavailable.'}}
@@ -75,13 +104,15 @@ function Get-WidgetInstallPreflight {
   $localData=Get-WidgetLocalApplicationData
   if(!$localData){throw 'Local application data folder unavailable.'}
   $dataDir=Join-Path $localData 'GPTNiangUsage\state'
+  $previous=$null
   $previousConfig=Join-Path $appDir 'installation.json'
   if(Test-Path -LiteralPath $previousConfig){$previous=Read-WidgetUpdateJson $previousConfig;$dataDir=Get-WidgetInstallationDataDir -AppDir $appDir -Configuration $previous}
   $dataDir=[IO.Path]::GetFullPath($dataDir).TrimEnd('\')
   if($appDir-ieq $dataDir -or $appDir.StartsWith($dataDir+'\',[StringComparison]::OrdinalIgnoreCase) -or $dataDir.StartsWith((Join-Path $appDir 'runtime')+'\',[StringComparison]::OrdinalIgnoreCase) -or $dataDir-ieq (Join-Path $appDir 'runtime')){throw 'Data directory overlaps program files.'}
   $nodeCommand=Get-Command node.exe -ErrorAction SilentlyContinue
-  if(!$nodeCommand){throw 'Node.js 20 or later is required. Install Node.js and reopen the installer.'}
-  $node=$nodeCommand.Source
+  $nodeCandidate=if($nodeCommand){$nodeCommand.Source}elseif($previous -and $previous.nodePath -and (Test-Path -LiteralPath $previous.nodePath -PathType Leaf)){$previous.nodePath}elseif($env:USERPROFILE){$codexNode=Join-Path $env:USERPROFILE '.cache\codex-runtimes\codex-primary-runtime\dependencies\node\bin\node.exe';if(Test-Path -LiteralPath $codexNode -PathType Leaf){$codexNode}else{$null}}else{$null}
+  if(!$nodeCandidate){throw 'Node.js 20 or later is required. Install Node.js and reopen the installer.'}
+  $node=Resolve-WidgetPhysicalPath $nodeCandidate
   $nodeMajor=[int]((& $node --version).TrimStart('v').Split('.')[0])
   if($nodeMajor-lt 20){throw 'Node.js 20 or later is required.'}
   $codex=Resolve-WidgetInstallCodex -LocalData $localData
@@ -92,10 +123,14 @@ function Get-WidgetInstallPreflight {
   $manifest=Read-WidgetUpdateJson (Join-Path $sourceDir '.codex-plugin\plugin.json')
   $package=Read-WidgetUpdateJson (Join-Path $sourceDir 'package.json')
   if(!$manifest.version -or $manifest.version-ne $package.version -or $manifest.version-notmatch '^\d+\.\d+\.\d+$'){throw 'Package version mismatch.'}
-  if(!(Test-Path -LiteralPath (Join-Path (Split-Path $sourceDir -Parent) '.agents\plugins\marketplace.json'))){throw 'Marketplace metadata missing.'}
+  $marketplacePath=Join-Path (Split-Path $sourceDir -Parent) '.agents\plugins\marketplace.json'
+  $hasMarketplace=Test-Path -LiteralPath $marketplacePath
+  $isStandaloneMirror=Test-Path -LiteralPath (Join-Path $sourceDir 'runtime\start-mirror.ps1') -PathType Leaf
+  if(!$hasMarketplace -and !$isStandaloneMirror){throw 'Marketplace metadata missing.'}
   $startup=Get-WidgetKnownFolderPath ([Guid]'B97D20BB-F46A-4C97-BA10-5E3608430854');if(!$startup){throw 'Windows Startup folder unavailable.'}
   $shortcut=Join-Path $startup 'GPT Niang Usage.lnk'
-  $config=@{version=$manifest.version;appDir=$appDir;dataDir=$dataDir;nodePath=$node;codexPath=$codex;marketplaceRoot=(Split-Path $appDir -Parent);startupShortcut=$shortcut;installedAt=[DateTime]::UtcNow.ToString('o');updateAgent=(Get-WidgetUpdateAgentDir);updaterSchema=1}
+  $marketplaceRoot=if($hasMarketplace){Split-Path $appDir -Parent}else{$appDir}
+  $config=@{version=$manifest.version;appDir=$appDir;dataDir=$dataDir;nodePath=$node;codexPath=$codex;marketplaceRoot=$marketplaceRoot;startupShortcut=$shortcut;installedAt=[DateTime]::UtcNow.ToString('o');updateAgent=(Get-WidgetUpdateAgentDir);updaterSchema=1}
   $localBuild=Read-WidgetUpdateJson (Join-Path $sourceDir 'local-build.json')
   if($localBuild.id){$config.localBuild=[string]$localBuild.id}
   $info=Get-WidgetSupervisorInfo -AppDir $appDir -Configuration $config

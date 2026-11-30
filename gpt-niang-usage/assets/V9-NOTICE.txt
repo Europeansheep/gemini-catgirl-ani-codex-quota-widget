@@ -1,0 +1,33 @@
+----------------------------------------------------------------------
+gemini-cat-niang-bust.png（V9 貓娘立繪）來源與使用說明
+
+適用對象與本版檔案識別
+- 本補充說明適用於雙生衍生版（Gemini 貓娘額度桌寵）新增之 `assets/gemini-cat-niang-bust.png`（V9 貓娘半身立繪）及其派生圖示或副本。
+- 本次發布之 V9 檔案 SHA-256 為：
+  SHA-256: D498653CABA56C9B735B851940DD748593E819DA7A9851C0A0BA8A4F91AEDD4F
+
+素材來源、公開說明與製作過程
+1. 原角色／參考原圖作者：ZipZipPipe（Bilibili UID：4168597）。
+   - 公開作品：《「億萬」身家的她們》（BV1bARXBYEZz）
+   - 公開來源：
+     - https://www.bilibili.com/video/BV1bARXBYEZz/
+     - https://api.bilibili.com/x/web-interface/view?bvid=BV1bARXBYEZz
+   - 原作者公開分享說明：原作者於該作品簡介中公開表示其圖片開放分享並接受再創作，原文包含「总之我的图都是开源的」。使用範圍應連同來源原文理解，不擴張成統一的 MIT、CC0 或完整商用許可。
+   - 條款區分提醒：同一原文中另有提及「@上善无形」與「CC BY-NC-SA 4.0」之申明，該段係針對「鯨魚娘（DeepSeek）」角色形象，不應自動套用或擴張解釋為 Gemini 角色之授權條款。
+2. 參考整理來源：`lmy414/ai-chan-sheets`
+   - 授權頁：https://github.com/lmy414/ai-chan-sheets/blob/main/LICENSE
+   - 該整理站 LICENSE 明確排除 `参考原图/`；本專案僅將其列為過往參考整理來源，不將該整理站視為原始角色權利人，亦不以該整理站條款否定原作者本人另外公開的使用說明。
+3. 本檔製作經過：
+   - `gemini-cat-niang-bust.png` 係參考上述角色設計後，依多輪具體調整需求透過生成式 AI 生成與編修而成的 Q 版桌寵立繪；並非直接下載轉載原作者原始圖檔，亦非完全無參考對象之獨立原創角色。
+
+授權邊界與第三方權利聲明
+- 程式碼與素材分開：專案原始碼與一般文件適用 MIT License，MIT 對程式碼本身的許可範圍不受本素材聲明限制；然而 `gemini-cat-niang-bust.png` 及其派生圖示／副本排除於 MIT 授權之外，不擅自指定或轉授權為 MIT、CC0 或其他標準授權。
+- 非官方同人呈現與權利保留：本專案以非官方、非商業之同人／社群桌寵使用情境隨專案副本展示與分發本圖像，並保留上述使用來源說明；不得將該圖像用於商業產品、廣告、周邊販售或作為獨立收費／免費素材包單獨散佈。
+- 第三方商標與權利歸屬：Gemini、Codex、Antigravity 及相關產品名稱與商標，以及原始角色、參考圖之相關權利，均仍歸各自權利人所有。本專案未取得 Google、OpenAI 或原作者之官方合作、背書或完整商業授權，亦不替任何第三方權利人授予許可。
+- 性質說明：本說明記錄維護者所查得的素材來源及使用界線，不替第三方權利人授予許可。
+
+[English Summary Supplement for `gemini-cat-niang-bust.png` (V9)]
+
+`assets/gemini-cat-niang-bust.png` (V9) was generated and iteratively edited with generative AI across multiple rounds of user-specified adjustments, referencing the Gemini character design by ZipZipPipe (Bilibili UID 4168597, video BV1bARXBYEZz: https://www.bilibili.com/video/BV1bARXBYEZz/) as well as the reference compilation `lmy414/ai-chan-sheets`. In the video description, ZipZipPipe publicly states that their images are openly shared and open to derivative re-creation (noting that the CC BY-NC-SA 4.0 / @上善无形 notice in the same text applies specifically to the whale-girl / DeepSeek character, not Gemini). Because `lmy414/ai-chan-sheets` excludes `参考原图/` in its LICENSE, it is cited solely as a reference compilation and not as the rights holder.
+
+Source code and documentation remain under the MIT License (and their MIT scope is unaffected), while `gemini-cat-niang-bust.png` and derived icons/copies are excluded from the MIT License and are not re-licensed under MIT or CC0. This project presents the asset solely in an unofficial, non-commercial community desktop-widget context with attribution preserved. All rights in original characters, reference works, and third-party trademarks (including Gemini, Codex, and Antigravity) remain with their respective owners, with no official affiliation or endorsement implied. The V9 file distributed in this release has SHA-256 D498653CABA56C9B735B851940DD748593E819DA7A9851C0A0BA8A4F91AEDD4F. This notice records provenance and does not grant third-party rights.

@@ -1,4 +1,4 @@
-param([string]$AppDirectory=(Split-Path $PSScriptRoot -Parent),[string]$ResultFile)
+﻿param([string]$AppDirectory=(Split-Path $PSScriptRoot -Parent),[string]$ResultFile)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase,System.Xaml,System.Windows.Forms,System.Drawing
 $visual=[IO.File]::ReadAllText((Join-Path $AppDirectory 'runtime/music-visual.cs'))

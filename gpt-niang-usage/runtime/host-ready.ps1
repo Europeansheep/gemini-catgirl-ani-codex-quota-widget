@@ -1,4 +1,4 @@
-# Read only the accessibility tree; a visible Chromium HWND also exists while
+﻿# Read only the accessibility tree; a visible Chromium HWND also exists while
 # the app is still showing its loading screen. Do not interact with its controls.
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 if(!('GptWidgetHostReadiness' -as [type])){
