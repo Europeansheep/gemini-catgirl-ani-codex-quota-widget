@@ -20,7 +20,13 @@ heading = f"## {version}\n"
 if heading not in changelog or changelog.split("## ", 1)[1].splitlines()[0] != version:
     raise SystemExit("The first changelog entry must match the release version")
 changes = changelog.split(heading, 1)[1].split("\n## ", 1)[0].strip()
-credits = (root / 'README.md').read_text(encoding='utf-8-sig').split('## 致谢与许可\n\n', 1)[1].split('\n\n交互参考', 1)[0]
+readme_text = (root / 'README.md').read_text(encoding='utf-8-sig')
+if '## 致谢与许可\n\n' in readme_text:
+    credits = readme_text.split('## 致谢与许可\n\n', 1)[1].split('\n\n交互参考', 1)[0].strip()
+elif '## 授權與致謝\n\n' in readme_text:
+    credits = readme_text.split('## 授權與致謝\n\n', 1)[1].split('\n\n### ', 1)[0].strip()
+else:
+    raise SystemExit('README.md is missing the credits section')
 tracked = subprocess.check_output(
     ["git", "ls-files", "-z"], cwd=root
 ).decode("utf-8").split("\0")
