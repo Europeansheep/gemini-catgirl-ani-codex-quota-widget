@@ -921,6 +921,8 @@ function Toggle-DualCompanionWindow {
   $psi = New-Object Diagnostics.ProcessStartInfo
   $psi.FileName = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $psi.Arguments = "-NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$($script:appDir)\widget.ps1`" -AppDir `"$($script:appDir)`" -CompanionMode"
+  $psi.WorkingDirectory = $script:appDir
+  $psi.UseShellExecute = $false
   $psi.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
   $psi.CreateNoWindow = $true
   $script:companionProcess = [Diagnostics.Process]::Start($psi)

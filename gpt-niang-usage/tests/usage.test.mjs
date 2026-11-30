@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import {PassThrough} from 'node:stream';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {normalizeLimits,freshness,readUsage,accountFingerprint} from '../runtime/usage.mjs';
+import {normalizeLimits,freshness,readUsage,createUsageClient,accountFingerprint} from '../runtime/usage.mjs';
 import {mergeUsageSnapshot} from '../runtime/refresh-queue.mjs';
 const w=(used=10,mins=300)=>({usedPercent:used,windowDurationMins:mins,resetsAt:2000000000});
 const individual=(overrides={})=>({limit:'4000',used:'2082.8820300102234',remainingPercent:48,resetsAt:2000000000,...overrides});
@@ -243,4 +243,123 @@ test('MCP rejects malformed input without crashing and still serves read-only pr
   assert.equal(responses.find(response=>response.id===1).result.serverInfo.name,'gpt-niang-usage');
   assert.deepEqual(responses.find(response=>response.id===2).result,{});
   assert.equal(responses.find(response=>response.id===3).result.tools[0].name,'get_codex_usage');
+});
+
+test('persistent usage client reuses one app-server process, reconnects on drop, and switches on cli path change',async()=>{
+  const account={type:'chatgpt',email:'reuse@example.test',planType:'plus'};
+  const spawned=[];
+  const killed=[];
+  let usedPercent=20;
+  const spawnProcess=(cli)=>{
+    const index=spawned.length;
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;killed.push({index,cli});};
+    const methods=[];
+    spawned.push({index,cli,proc,methods});
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        methods.push(req.method);
+        if(req.id===undefined)continue;
+        const result=req.method==='initialize'?{}
+          :req.method==='account/read'?{account}
+          :{rateLimits:{planType:'plus',primary:w(usedPercent)}};
+        queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result})+'\n'));
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  try{
+    const r1=await client.read('codex-v1');
+    usedPercent=35;
+    const r2=await client.read('codex-v1');
+    assert.equal(spawned.length,1);
+    assert.equal(r1.ok,true);assert.equal(r1.windows[0].remaining,80);
+    assert.equal(r2.ok,true);assert.equal(r2.windows[0].remaining,65);
+    assert.deepEqual(spawned[0].methods,['initialize','initialized','account/read','account/rateLimits/read','account/read','account/rateLimits/read']);
+
+    // Simulate the persistent process dropping while idle; next read should transparently reconnect.
+    spawned[0].proc.exitCode=1;
+    spawned[0].proc.emit('close',1);
+    usedPercent=40;
+    const r3=await client.read('codex-v1');
+    assert.equal(spawned.length,2);
+    assert.equal(r3.ok,true);assert.equal(r3.windows[0].remaining,60);
+
+    // Changing CLI executable path must close the previous session and spawn the new path.
+    usedPercent=50;
+    const r4=await client.read('codex-v2');
+    assert.equal(spawned.length,3);
+    assert.equal(spawned[2].cli,'codex-v2');
+    assert.equal(r4.ok,true);assert.equal(r4.windows[0].remaining,50);
+    assert.ok(killed.some(entry=>entry.index===1 && entry.cli==='codex-v1'));
+  }finally{
+    client.close();
+  }
+  assert.ok(killed.some(entry=>entry.index===2 && entry.cli==='codex-v2'));
+});
+
+test('persistent usage client retries once on mid-query drop, recovers after timeout, and avoids exit listener leaks',async()=>{
+  const account={type:'chatgpt',email:'recover@example.test',planType:'plus'};
+  const baselineExitListeners=process.listenerCount('exit');
+  let spawns=0;
+  let behavior='ok';
+  const spawnProcess=()=>{
+    const id=++spawns;
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;};
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        if(req.id===undefined)continue;
+        if(req.method==='initialize'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{}})+'\n'));
+        } else if(req.method==='account/read'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{account}})+'\n'));
+        } else if(req.method==='account/rateLimits/read'){
+          if(behavior==='drop-mid-query' && id===1){
+            behavior='ok';
+            queueMicrotask(()=>{proc.exitCode=1;proc.emit('close',1);});
+          } else if(behavior==='hang'){
+            // Intentionally never reply to trigger timeout and session drop.
+          } else {
+            queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{rateLimits:{planType:'plus',primary:w(25)}}})+'\n'));
+          }
+        }
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  try{
+    const r1=await client.read('codex-a');
+    assert.equal(r1.ok,true);assert.equal(spawns,1);
+
+    // Mid-query drop on reused session should reconnect once and succeed transparently.
+    behavior='drop-mid-query';
+    const r2=await client.read('codex-a');
+    assert.equal(r2.ok,true);assert.equal(r2.windows[0].remaining,75);assert.equal(spawns,2);
+
+    // Timeout must drop the hung session so the next call recovers on a fresh process.
+    behavior='hang';
+    const r3=await client.read('codex-a',{timeoutMs:40});
+    assert.equal(r3.ok,false);assert.match(r3.error,/超時/);
+    behavior='ok';
+    const r4=await client.read('codex-a');
+    assert.equal(r4.ok,true);assert.equal(spawns,3);
+  }finally{
+    client.close();
+  }
+  assert.equal(process.listenerCount('exit'),baselineExitListeners);
 });

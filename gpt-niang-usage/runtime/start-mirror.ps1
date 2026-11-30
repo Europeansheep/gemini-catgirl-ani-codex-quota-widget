@@ -166,6 +166,8 @@ if (-not (Test-Path -LiteralPath $settingsFile)) {
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = "$env:WINDIR\System32\WindowsPowerShell\v1.0\powershell.exe"
 $psi.Arguments = "-NoLogo -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$appDir\widget.ps1`" -AppDir `"$appDir`""
+$psi.WorkingDirectory = $appDir
+$psi.UseShellExecute = $false
 $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
 $psi.CreateNoWindow = $true
 [System.Diagnostics.Process]::Start($psi) | Out-Null

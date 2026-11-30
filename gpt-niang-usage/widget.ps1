@@ -1081,16 +1081,25 @@ function Ensure-QuotaWorker([long]$now){
   if($now-$script:lastWorkerProbe-lt 5000){return}
   $script:lastWorkerProbe=$now
   $healthy=$false
-  try{
-    $health=Get-Content -LiteralPath (Join-Path $workerDir 'worker-status.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    $owner=Get-Content -LiteralPath (Join-Path $workerDir 'worker.lock') -Raw -Encoding UTF8 | ConvertFrom-Json
-    if($health.token -and $health.token-eq $owner.token -and $health.pid-eq $owner.pid -and $now-[long]$health.at-ge 0 -and $now-[long]$health.at-lt 5000){
-      $workerProcess=Get-Process -Id ([int]$health.pid) -ErrorAction Stop
-      try{$healthy=$workerProcess.Path-eq $script:config.nodePath -and $workerProcess.StartTime.ToUniversalTime()-le [DateTimeOffset]::FromUnixTimeMilliseconds([long]$health.startedAt).UtcDateTime}
-      finally{$workerProcess.Dispose()}
-      if($healthy -and $health.parentPid){$parentProcess=Get-Process -Id ([int]$health.parentPid) -ErrorAction Stop;$parentProcess.Dispose()}
+  $healthPath=Join-Path $workerDir 'worker-status.json'
+  $ownerPath=Join-Path $workerDir 'worker.lock'
+  if([IO.File]::Exists($healthPath) -and [IO.File]::Exists($ownerPath)){
+    for($probeAttempt=0;$probeAttempt -lt 2 -and !$healthy;$probeAttempt++){
+      if($probeAttempt -gt 0){Start-Sleep -Milliseconds 10}
+      try{
+        $healthStream=[IO.FileStream]::new($healthPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try{$healthReader=[IO.StreamReader]::new($healthStream,[Text.Encoding]::UTF8);try{$health=$healthReader.ReadToEnd()|ConvertFrom-Json}finally{$healthReader.Dispose()}}finally{$healthStream.Dispose()}
+        $ownerStream=[IO.FileStream]::new($ownerPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try{$ownerReader=[IO.StreamReader]::new($ownerStream,[Text.Encoding]::UTF8);try{$owner=$ownerReader.ReadToEnd()|ConvertFrom-Json}finally{$ownerReader.Dispose()}}finally{$ownerStream.Dispose()}
+        if($health.token -and $health.token-eq $owner.token -and $health.pid-eq $owner.pid -and $now-[long]$health.at-ge 0 -and $now-[long]$health.at-lt 5000){
+          $workerProcess=Get-Process -Id ([int]$health.pid) -ErrorAction Stop
+          try{$healthy=$workerProcess.Path-eq $script:config.nodePath -and $workerProcess.StartTime.ToUniversalTime()-le [DateTimeOffset]::FromUnixTimeMilliseconds([long]$health.startedAt).UtcDateTime}
+          finally{$workerProcess.Dispose()}
+          if($healthy -and $health.parentPid){$parentProcess=Get-Process -Id ([int]$health.parentPid) -ErrorAction Stop;$parentProcess.Dispose()}
+        }
+      }catch{$healthy=$false}
     }
-  }catch{$healthy=$false}
+  }
   if($healthy -or $script:companionMode){return}
   if($script:worker){
     try{
@@ -1104,8 +1113,14 @@ function Ensure-QuotaWorker([long]$now){
   }
   if($now-$script:lastWorkerStart-lt 5000){return}
   $script:lastWorkerStart=$now
-  $workerArgs=@(('"'+(Join-Path $script:appDir 'runtime\watch.mjs')+'"'),('"'+$script:configPath+'"'),[string]$PID)
-  try{$script:worker=Start-Process -FilePath $script:config.nodePath -ArgumentList $workerArgs -WindowStyle Hidden -PassThru}
+  $workerPsi=New-Object Diagnostics.ProcessStartInfo
+  $workerPsi.FileName=[string]$script:config.nodePath
+  $workerPsi.Arguments=('"'+(Join-Path $script:appDir 'runtime\watch.mjs')+'" "'+$script:configPath+'" '+[string]$PID)
+  $workerPsi.WorkingDirectory=$script:appDir
+  $workerPsi.UseShellExecute=$false
+  $workerPsi.CreateNoWindow=$true
+  $workerPsi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden
+  try{$script:worker=[Diagnostics.Process]::Start($workerPsi)}
   catch{[IO.File]::WriteAllText((Join-Path $script:dataDir 'worker-error.txt'),$_.Exception.Message,[Text.UTF8Encoding]::new($false))}
 }
 function Stop-WidgetRuntime {

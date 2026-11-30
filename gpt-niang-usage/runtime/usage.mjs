@@ -109,66 +109,137 @@ export function resolveCodexExecutable(configuredPath,{env=process.env,platform=
 }
 
 // Only three read-only protocol methods are sent. There is no thread or model call.
-export function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccount=()=>{}}={}) {
-  return new Promise(resolve=>{
-    let finished=false,proc,lines,accountKey=null,account=null,planInfo=identifyPlan(null,null),expectedId=1;
-    const failure=(error,errorCode)=>({ok:false,queryOk:false,error,windows:[],...planInfo,accountKey,clearPrevious:!accountKey,...(errorCode?{errorCode}:{})});
-    const stopChild=()=>{try{proc?.stdin.end();proc?.kill();}catch{}};
-    const finish=data=>{
-      if(finished)return; finished=true; clearTimeout(timer);
-      lines?.close();
-      process.removeListener('exit',stopChild);
-      stopChild();
-      resolve(data);
+export function createUsageClient({spawnProcess=spawn}={}) {
+  let session=null;
+  const closeSession=target=>{
+    if(!target || target.closed)return;
+    target.closed=true;
+    if(session===target)session=null;
+    try{target.lines?.close();}catch{}
+    if(target.onProcessExit)process.removeListener('exit',target.onProcessExit);
+    try{target.proc?.stdin.end();target.proc?.kill();}catch{}
+  };
+  const openSession=cli=>{
+    const proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
+    const target={cli,proc,lines:null,initialized:false,nextId:1,active:null,closed:false,onProcessExit:null};
+    target.onProcessExit=()=>closeSession(target);
+    process.once('exit',target.onProcessExit);
+    const failTransport=(message,errorCode)=>{
+      const pending=target.active;
+      target.active=null;
+      closeSession(target);
+      pending?.onTransportFailure(message,errorCode);
     };
-    const timer=setTimeout(()=>finish(failure('查詢超時，稍後重試')),timeoutMs);
-    try{proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});}
-    catch{finish(failure('Codex 額度服務暫不可用'));return;}
-    process.once('exit',stopChild);
     proc.stderr.on('data',()=>{}).on('error',()=>{});
-    proc.on('error',error=>finish(failure(error.code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',error.code)));
-    proc.on('close',()=>finish(failure('Codex 額度服務已結束')));
-    proc.stdout.on('error',()=>finish(failure('Codex 額度連接已結束')));
-    proc.stdin.on('error',()=>finish(failure('Codex 額度連接已結束')));
-    const send=data=>{try{proc.stdin.write(JSON.stringify(data)+'\n');}catch{finish(failure('額度連接不可用'));}};
-    lines=readline.createInterface({input:proc.stdout});
-    lines.on('line',line=>{
+    proc.on('error',error=>failTransport(error?.code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',error?.code));
+    proc.on('close',()=>failTransport('Codex 額度服務已結束'));
+    proc.stdout.on('error',()=>failTransport('Codex 額度連接已結束'));
+    proc.stdin.on('error',()=>failTransport('Codex 額度連接已結束'));
+    target.lines=readline.createInterface({input:proc.stdout});
+    target.lines.on('line',line=>{target.active?.onLine(line);});
+    session=target;
+    return target;
+  };
+  const queryOnce=(target,{timeoutMs,onAccount})=>new Promise(resolve=>{
+    let finished=false,accountKey=null,account=null,planInfo=identifyPlan(null,null),expectedId=null,stage=null;
+    const failure=(error,errorCode)=>({ok:false,queryOk:false,error,windows:[],...planInfo,accountKey,clearPrevious:!accountKey,...(errorCode?{errorCode}:{})});
+    const done=(data,{retryableTransport=false,dropSession=false}={})=>{
       if(finished)return;
-      if(line.length>2*1024*1024)return;
-      let m;try{m=JSON.parse(line);}catch{return;}
-      if(!m || typeof m!=='object' || Array.isArray(m))return;
-      if(m.id!==expectedId)return;
-      if(m.id===1){
-        if(m.error)return finish(failure('Codex 額度接口未就緒'));
-        expectedId=null;
-        send({method:'initialized',params:{}});
-        expectedId=2;
-        send({id:2,method:'account/read',params:{refreshToken:false}});
-      } else if(m.id===2){
-        if(m.error)return finish(failure('暫時無法讀取登入狀態'));
-        const type=m.result?.account?.type;
-        account=m.result?.account;
-        planInfo=identifyPlan(account?.planType,null,type??null);
-        // Account details and credentials are neither stored nor displayed.
-        if(type!=='chatgpt' && type!=='chatgptAuthTokens')return finish(failure('請在 Codex 中使用 ChatGPT 帳號登錄（API Key 不提供訂閱額度）','AUTH_MODE_UNSUPPORTED'));
-        accountKey=accountFingerprint(m.result.account);
-        try{onAccount(accountKey);}catch{return finish(failure('無法儲存帳戶切換狀態'));}
-        expectedId=3;
-        send({id:3,method:'account/rateLimits/read',params:{}});
-      } else if(m.id===3){
-        if(m.error)return finish(failure('暫時無法讀取額度，請檢查登入狀態或稍後重試','RATE_LIMITS_READ_FAILED'));
-        const data=normalizeLimits(m.result);
-        planInfo=identifyPlan(account?.planType,data.plan,account?.type);
-        Object.assign(data,planInfo);
-        const currentKey=accountFingerprint({...account,planType:data.plan});
-        if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return finish(failure('無法儲存方案切換狀態'));}}
-        data.clearPrevious=(data.queryOk && !data.ok) || !accountKey;
-        data.accountKey=accountKey;
-        finish(data);
+      finished=true;
+      clearTimeout(timer);
+      if(target.active===active)target.active=null;
+      if(dropSession)closeSession(target);
+      resolve({data,retryableTransport});
+    };
+    const timer=setTimeout(()=>done(failure('查詢超時，稍後重試'),{dropSession:true}),timeoutMs);
+    const send=data=>{
+      try{target.proc.stdin.write(JSON.stringify(data)+'\n');}
+      catch{done(failure('額度連接不可用'),{retryableTransport:true,dropSession:true});}
+    };
+    const sendAccountRead=()=>{
+      stage='account';
+      expectedId=target.nextId++;
+      send({id:expectedId,method:'account/read',params:{refreshToken:false}});
+    };
+    const active={
+      onTransportFailure:(message,errorCode)=>done(failure(message,errorCode),{retryableTransport:!errorCode}),
+      onLine:line=>{
+        if(finished)return;
+        if(line.length>2*1024*1024)return;
+        let m;try{m=JSON.parse(line);}catch{return;}
+        if(!m || typeof m!=='object' || Array.isArray(m))return;
+        if(m.id!==expectedId)return;
+        if(stage==='initialize'){
+          if(m.error)return done(failure('Codex 額度接口未就緒'),{dropSession:true});
+          target.initialized=true;
+          expectedId=null;
+          send({method:'initialized',params:{}});
+          sendAccountRead();
+        } else if(stage==='account'){
+          if(m.error)return done(failure('暫時無法讀取登入狀態'));
+          const type=m.result?.account?.type;
+          account=m.result?.account;
+          planInfo=identifyPlan(account?.planType,null,type??null);
+          // Account details and credentials are neither stored nor displayed.
+          if(type!=='chatgpt' && type!=='chatgptAuthTokens')return done(failure('請在 Codex 中使用 ChatGPT 帳號登錄（API Key 不提供訂閱額度）','AUTH_MODE_UNSUPPORTED'));
+          accountKey=accountFingerprint(m.result.account);
+          try{onAccount(accountKey);}catch{return done(failure('無法儲存帳戶切換狀態'));}
+          stage='limits';
+          expectedId=target.nextId++;
+          send({id:expectedId,method:'account/rateLimits/read',params:{}});
+        } else if(stage==='limits'){
+          if(m.error)return done(failure('暫時無法讀取額度，請檢查登入狀態或稍後重試','RATE_LIMITS_READ_FAILED'));
+          const data=normalizeLimits(m.result);
+          planInfo=identifyPlan(account?.planType,data.plan,account?.type);
+          Object.assign(data,planInfo);
+          const currentKey=accountFingerprint({...account,planType:data.plan});
+          if(currentKey!==accountKey){accountKey=currentKey;try{onAccount(accountKey);}catch{return done(failure('無法儲存方案切換狀態'));}}
+          data.clearPrevious=(data.queryOk && !data.ok) || !accountKey;
+          data.accountKey=accountKey;
+          done(data);
+        }
       }
-    });
-    send({id:1,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘額度桌寵',version:pluginVersion}}});
+    };
+    target.active=active;
+    if(!target.initialized){
+      stage='initialize';
+      expectedId=target.nextId++;
+      send({id:expectedId,method:'initialize',params:{clientInfo:{name:'gpt_niang_usage',title:'GPT 娘額度桌寵',version:pluginVersion}}});
+    } else {
+      sendAccountRead();
+    }
   });
+  const unavailable=()=>({ok:false,queryOk:false,error:'Codex 額度服務暫不可用',windows:[],...identifyPlan(null,null),accountKey:null,clearPrevious:true});
+  return {
+    async read(cli,{timeoutMs=18000,onAccount=()=>{}}={}) {
+      const startedAt=Date.now();
+      const canReuse=Boolean(session && !session.closed && session.cli===cli && !session.proc.killed && session.proc.exitCode==null);
+      if(!canReuse){
+        closeSession(session);
+        try{openSession(cli);}catch{return unavailable();}
+      }
+      const first=await queryOnce(session,{timeoutMs,onAccount});
+      if(canReuse && first.retryableTransport){
+        const remainingMs=timeoutMs-(Date.now()-startedAt);
+        if(remainingMs>250){
+          closeSession(session);
+          try{openSession(cli);}catch{return unavailable();}
+          const retried=await queryOnce(session,{timeoutMs:remainingMs,onAccount});
+          return retried.data;
+        }
+      }
+      return first.data;
+    },
+    close() {
+      closeSession(session);
+    }
+  };
+}
+
+export async function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccount=()=>{}}={}) {
+  const client=createUsageClient({spawnProcess});
+  try{return await client.read(cli,{timeoutMs,onAccount});}
+  finally{client.close();}
 }
 
 export function atomicJson(file,data) {

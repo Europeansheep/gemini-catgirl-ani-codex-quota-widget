@@ -22,9 +22,9 @@ const mockCli=[
   "const fs=require('node:fs'),readline=require('node:readline');",
   "let account;const send=(id,result)=>process.stdout.write(JSON.stringify({id,result})+'\\n');",
   "readline.createInterface({input:process.stdin}).on('line',line=>{",
-  "const request=JSON.parse(line);if(request.id===1)send(1,{});",
-  "if(request.id===2){account=JSON.parse(fs.readFileSync('account.json','utf8'));send(2,{account});}",
-  "if(request.id===3){fs.appendFileSync('queries.txt',account.email+'\\n');fs.writeFileSync('query-started.json',JSON.stringify(account));setTimeout(()=>send(3,{rateLimits:{primary:{windowDurationMins:300,usedPercent:account.email[0]==='a'?12:61,resetsAt:null}}}),account.email[0]==='a'?1700:20);}",
+  "const request=JSON.parse(line);if(request.method==='initialize')send(request.id,{});",
+  "if(request.method==='account/read'){account=JSON.parse(fs.readFileSync('account.json','utf8'));send(request.id,{account});}",
+  "if(request.method==='account/rateLimits/read'){fs.appendFileSync('queries.txt',account.email+'\\n');fs.writeFileSync('query-started.json',JSON.stringify(account));setTimeout(()=>send(request.id,{rateLimits:{primary:{windowDurationMins:300,usedPercent:account.email[0]==='a'?12:61,resetsAt:null}}}),account.email[0]==='a'?1700:20);}",
   "});"
 ].join('\n');
 
