@@ -6,7 +6,10 @@ $tokens=$null;$errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($WidgetSource,[Text.Encoding]::UTF8),[ref]$tokens,[ref]$errors)
 if($errors.Count){throw 'Widget did not parse'}
 $native=$ast.Find({param($n)$n-is [Management.Automation.Language.StringConstantExpressionAst] -and $n.Value.Contains('public static class GptWidgetNative {')},$true).Value
+. (Join-Path $app 'runtime\ani-bridge.ps1')
 Add-Type -TypeDefinition $native
+$bindDetector=$ast.Find({param($n)$n-is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text-eq '[GptWidgetNative]::AntigravityDetector'},$true)
+. ([ScriptBlock]::Create($bindDetector.Extent.Text))
 Add-Type -TypeDefinition @'
 using System;using System.Runtime.InteropServices;
 public static class HostIdentityProbe {
@@ -51,7 +54,8 @@ public static class HostIdentityFixture {
 '@
  $first=Join-Path $fixture 'ChatGPT.exe';Add-Type -TypeDefinition $stub -OutputAssembly $first -OutputType WindowsApplication
  Copy-Item -LiteralPath $first -Destination (Join-Path $fixture 'Codex.exe')
- foreach($name in @('ChatGPT','Codex')){
+ Copy-Item -LiteralPath $first -Destination (Join-Path $fixture 'Antigravity.exe')
+ foreach($name in @('ChatGPT','Codex','Antigravity')){
   $ready=Join-Path $fixture ($name+'.ready');$exe=Join-Path $fixture ($name+'.exe')
   $child=Start-Process -FilePath $exe -ArgumentList ('"'+$ready+'"') -WindowStyle Hidden -PassThru
   $children+=@{process=$child;handle=[IntPtr]::Zero}
@@ -64,19 +68,34 @@ public static class HostIdentityFixture {
   Assert-Host (![HostIdentityProbe]::IsWindowVisible($handle)) 'Test fixture must stay hidden'
   Assert-Host (![GptWidgetNative]::IsCodex($handle)) ('Unrelated executable with matching name/class/style was accepted: '+$name)
   Assert-Host (![GptWidgetNative]::IsAntigravity($handle)) ('Unrelated window was accepted as Antigravity: '+$name)
+  Assert-Host ($null-eq [AniNativeBridge]::DetectHostKind($handle)) ('Bridge accepted an unrelated fixture: '+$name)
   Assert-Host ([GptWidgetNative]::ForegroundHost($handle)-eq [IntPtr]::Zero) 'Window switching accepted an unrelated fixture'
   $fakeCount++
  }
  $agyPaths=@(
   @{name='Antigravity';path='C:\Users\Example\AppData\Local\Programs\antigravity\Antigravity.exe';allowed=$true},
   @{name='Antigravity';path='C:\Program Files\Antigravity\Antigravity.exe';allowed=$true},
-  @{name='chrome';path='C:\Program Files\Google\Chrome\Application\chrome.exe';allowed=$false},
+  @{name='chrome';path='C:\Program Files\Antigravity\Antigravity.exe';allowed=$false},
   @{name='msedge';path='C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe';allowed=$false},
   @{name='powershell';path='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe';allowed=$false},
+  @{name='Antigravity Helper';path='C:\Program Files\Antigravity\Antigravity.exe';allowed=$false},
   @{name='Antigravity';path='C:\Temp\Fake\Antigravity.exe';allowed=$false},
+  @{name='Antigravity';path='C:\Program Files\Antigravity\Antigravity.exe.backup';allowed=$false},
   @{name='Antigravity';path='';allowed=$false}
  )
- foreach($row in $agyPaths){Assert-Host ([GptWidgetNative]::AntigravityExecutable($row.name,$row.path)-eq $row.allowed) ('Unexpected Antigravity path classification: '+$row.name+' / '+$row.path)}
+ foreach($row in $agyPaths){Assert-Host ([AniNativeBridge]::IsAntigravityProcess($row.name,$row.path)-eq $row.allowed) ('Unexpected Antigravity path classification: '+$row.name+' / '+$row.path)}
+ # Live Antigravity 2.35.2.0 lacks WS_EX_APPWINDOW, while Codex uses it.
+ $agyStyle=0x15C70000;$agyExStyle=0x00200100
+ Assert-Host ([AniNativeBridge]::AntigravityMainWindowStyle($agyStyle,$agyExStyle)) 'Antigravity 2.35.2.0 main-window style was rejected'
+ Assert-Host ([AniNativeBridge]::AntigravityMainWindowStyle($agyStyle,($agyExStyle-bor 0x40000))) 'Antigravity window with WS_EX_APPWINDOW was rejected'
+ Assert-Host (![AniNativeBridge]::AntigravityMainWindowStyle($agyStyle,($agyExStyle-bor 0x80))) 'Tool window was accepted as Antigravity'
+ Assert-Host (![AniNativeBridge]::AntigravityMainWindowStyle($agyStyle,($agyExStyle-bor 0x08000000))) 'No-activate window was accepted as Antigravity'
+ Assert-Host (![AniNativeBridge]::AntigravityMainWindowStyle(($agyStyle-bor 0x40000000),$agyExStyle)) 'Child window was accepted as Antigravity'
+ Assert-Host (![AniNativeBridge]::AntigravityMainWindowStyle(($agyStyle-bxor 0x10000),$agyExStyle)) 'Window without WS_MAXIMIZEBOX was accepted as Antigravity'
+ Assert-Host (![AniNativeBridge]::MainWindowStyle($agyStyle,$agyExStyle)) 'Codex should still require WS_EX_APPWINDOW in the bridge'
+ Assert-Host (![GptWidgetNative]::MainWindowStyle($agyStyle,$agyExStyle)) 'Codex should still require WS_EX_APPWINDOW in the widget'
+ Assert-Host ([AniNativeBridge]::MainWindowStyle(0x15070000,0x00240100)) 'Live Codex main-window style was rejected in the bridge'
+ Assert-Host ([GptWidgetNative]::MainWindowStyle(0x15070000,0x00240100)) 'Live Codex main-window style was rejected in the widget'
  $paths=@(
   @{path='C:\Program Files\WindowsApps\OpenAI.Codex_26.1013.3656.0_x64__example\app\ChatGPT.exe';allowed=$true},
   @{path='C:\Program Files\WindowsApps\OpenAI.Codex_99.9999.0_x64__example\app\Codex.exe';allowed=$true},

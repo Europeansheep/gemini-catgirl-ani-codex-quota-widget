@@ -5,6 +5,7 @@
 if(!('AniNativeBridge' -as [type])){
   Add-Type -TypeDefinition @'
 using System;
+using System.ComponentModel;
 using System.Text;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -13,11 +14,22 @@ public static class AniNativeBridge {
   static readonly int Session = CurrentSession();
   static int CurrentSession() { using (var p = Process.GetCurrentProcess()) return p.SessionId; }
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint flags);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint command);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder b, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder b, int n);
   [DllImport("user32.dll", EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr h, int index);
+  [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+  [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder path, ref int size);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
   public static bool MainWindowStyle(long style, long extended) {
     return (extended & 0x80) == 0 && (extended & 0x08000000) == 0 && (extended & 0x40000) != 0 && (style & 0x10000) != 0;
+  }
+  public static bool AntigravityMainWindowStyle(long style, long extended) {
+    // Antigravity's unowned main window can omit WS_EX_APPWINDOW.
+    return (style & 0x40000000) == 0 && (style & 0x10000) != 0 &&
+           (extended & 0x80) == 0 && (extended & 0x08000000) == 0;
   }
   [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
   [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
@@ -28,8 +40,8 @@ public static class AniNativeBridge {
   };
 
   public static bool IsAntigravityProcess(string name, string file) {
-    string procName = (name ?? "").Trim();
-    string exePath = (file ?? "").Trim();
+    string procName = name ?? "";
+    string exePath = file ?? "";
     foreach (string denied in DeniedHostNames) {
       if (procName.Equals(denied, StringComparison.OrdinalIgnoreCase)) return false;
     }
@@ -41,32 +53,64 @@ public static class AniNativeBridge {
            exePath.EndsWith("\\AppData\\Local\\Antigravity\\Antigravity.exe", StringComparison.OrdinalIgnoreCase);
   }
 
+  static string ProcessImagePath(Process process) {
+    // PROCESS_QUERY_LIMITED_INFORMATION avoids requiring access to the module list.
+    IntPtr handle = OpenProcess(0x1000, false, process.Id);
+    if (handle != IntPtr.Zero) {
+      try {
+        var path = new StringBuilder(32768);
+        int size = path.Capacity;
+        if (QueryFullProcessImageName(handle, 0, path, ref size) && size > 0) return path.ToString();
+      } finally { CloseHandle(handle); }
+    }
+    var module = process.MainModule;
+    return module == null ? null : module.FileName;
+  }
+
+  public static bool IsAntigravity(IntPtr hwnd) {
+    return DetectHostKind(hwnd, true) == "antigravity";
+  }
+
   public static string DetectHostKind(IntPtr hwnd) {
+    return DetectHostKind(hwnd, false);
+  }
+
+  static string DetectHostKind(IntPtr hwnd, bool antigravityOnly) {
     if (hwnd == IntPtr.Zero) return null;
     var cls = new StringBuilder(128);
     GetClassName(hwnd, cls, 128);
     if (cls.ToString() != "Chrome_WidgetWin_1") return null;
-    if (!MainWindowStyle(GetWindowLong(hwnd, -16), GetWindowLong(hwnd, -20))) return null;
+    int style = GetWindowLong(hwnd, -16);
+    int extended = GetWindowLong(hwnd, -20);
+    bool antigravityWindow = AntigravityMainWindowStyle(style, extended) &&
+        IsWindowVisible(hwnd) && GetAncestor(hwnd, 2) == hwnd && GetWindow(hwnd, 4) == IntPtr.Zero;
+    bool codexWindow = !antigravityOnly && MainWindowStyle(style, extended);
+    if (!antigravityWindow && !codexWindow) return null;
     var title = new StringBuilder(256);
     GetWindowText(hwnd, title, title.Capacity);
     if (title.Length == 0) return null;
     uint pid;
-    GetWindowThreadProcessId(hwnd, out pid);
+    if (GetWindowThreadProcessId(hwnd, out pid) == 0) return null;
     try {
       using (var p = Process.GetProcessById((int)pid)) {
         if (p.SessionId != Session) return null;
         string name = p.ProcessName ?? "";
-        string file = "";
-        try { file = p.MainModule.FileName ?? ""; } catch {}
-        if (IsAntigravityProcess(name, file)) {
-          return "antigravity";
+        if (antigravityWindow && name.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)) {
+          return IsAntigravityProcess(name, ProcessImagePath(p)) ? "antigravity" : null;
         }
-        if ((name.Equals("Codex", StringComparison.OrdinalIgnoreCase) || name.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase)) &&
-            (file.IndexOf("\\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0 || file.IndexOf("\\OpenAI\\Codex\\", StringComparison.OrdinalIgnoreCase) >= 0)) {
-          return "codex";
+        if (codexWindow && (name.Equals("Codex", StringComparison.OrdinalIgnoreCase) || name.Equals("ChatGPT", StringComparison.OrdinalIgnoreCase))) {
+          string file = ProcessImagePath(p);
+          if (file != null && (file.IndexOf("\\OpenAI.Codex_", StringComparison.OrdinalIgnoreCase) >= 0 ||
+              file.IndexOf("\\OpenAI\\Codex\\", StringComparison.OrdinalIgnoreCase) >= 0)) return "codex";
         }
       }
-    } catch {}
+    } catch (ArgumentException) {
+      // The window's process exited before it could be opened.
+    } catch (InvalidOperationException) {
+      // The process exited during inspection.
+    } catch (Win32Exception) {
+      // Identity could not be verified after trying both image path APIs.
+    }
     return null;
   }
 }

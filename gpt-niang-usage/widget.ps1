@@ -35,17 +35,10 @@ using System.Runtime.InteropServices;
 using System.Diagnostics;
 public static class GptWidgetNative {
   static readonly int Session=CurrentSession();
+  public static Func<IntPtr,bool> AntigravityDetector;
   static int CurrentSession(){using(var process=Process.GetCurrentProcess())return process.SessionId;}
   public static bool CodexExecutable(string file){
     return !String.IsNullOrEmpty(file)&&(file.IndexOf("\\OpenAI.Codex_",StringComparison.OrdinalIgnoreCase)>=0||file.IndexOf("\\OpenAI\\Codex\\",StringComparison.OrdinalIgnoreCase)>=0);
-  }
-  public static bool AntigravityExecutable(string name,string file){
-    if(String.IsNullOrEmpty(name)||!name.Equals("Antigravity",StringComparison.OrdinalIgnoreCase))return false;
-    if(String.IsNullOrEmpty(file))return false;
-    return file.IndexOf("\\Programs\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
-           file.IndexOf("\\Program Files\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
-           file.IndexOf("\\Program Files (x86)\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0||
-           file.IndexOf("\\AppData\\Local\\Antigravity\\Antigravity.exe",StringComparison.OrdinalIgnoreCase)>=0;
   }
   [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct Point { public int X,Y; }
@@ -93,17 +86,7 @@ public static class GptWidgetNative {
     return found;
   }
   public static bool IsAntigravity(IntPtr h){
-    if(h==IntPtr.Zero)return false;
-    if(!MainWindowStyle(GetWindowLongPtr(h,-16).ToInt64(),GetWindowLongPtr(h,-20).ToInt64()))return false;
-    var title=new StringBuilder(256);GetWindowText(h,title,256);if(title.Length==0)return false;
-    var cls=new StringBuilder(128);GetClassName(h,cls,128);if(cls.ToString()!="Chrome_WidgetWin_1")return false;
-    uint pid;GetWindowThreadProcessId(h,out pid);
-    try{using(var p=Process.GetProcessById((int)pid)){
-      string name=p.ProcessName??"";
-      string file="";
-      try{file=p.MainModule.FileName??"";}catch{}
-      return p.SessionId==Session&&AntigravityExecutable(name,file);
-    }}catch{return false;}
+    return AntigravityDetector!=null&&AntigravityDetector(h);
   }
   public static IntPtr FindAntigravity(){
     var f=GetAncestor(GetForegroundWindow(),2);if(IsAntigravity(f))return f;
@@ -116,6 +99,9 @@ public static class GptWidgetNative {
   public static string Title(IntPtr h){var b=new StringBuilder(256);GetWindowText(h,b,256);return b.ToString();}
 }
 '@
+if('AniNativeBridge' -as [type]){
+  [GptWidgetNative]::AntigravityDetector=[AniNativeBridge].GetMethod('IsAntigravity').CreateDelegate([Func[IntPtr,bool]])
+}
 function Test-WidgetForegroundHostTrackingNeeded {
   return ($script:followHost -or ($script:autoSwitchByHost -and !$script:companionMode))
 }
@@ -1180,10 +1166,16 @@ function Tick-Widget {
     $script:foregroundOwn=[GptWidgetNative]::ProcessId($foreground)-eq $PID
     if(('AniNativeBridge' -as [type]) -and (Test-WidgetAutoSwitchAllowed)){
       $detectedKind=[AniNativeBridge]::DetectHostKind($foreground)
-      if($detectedKind -eq 'antigravity' -and $script:characterId -ne 'gemini-cat'){
-        try{$null=Set-WidgetCharacter 'gemini-cat' -NoSave;Update-Quota}catch{}
-      }elseif($detectedKind -eq 'codex' -and $script:characterId -ne 'gpt-dragon'){
-        try{$null=Set-WidgetCharacter 'gpt-dragon' -NoSave;Update-Quota}catch{}
+      $targetId=switch($detectedKind){'antigravity'{'gemini-cat'} 'codex'{'gpt-dragon'}}
+      if($targetId -and $targetId-ne $script:characterId){
+        try{
+          $character=Set-WidgetCharacter $targetId -NoSave
+          if($character.id-ne $targetId){throw "Character '$targetId' is unavailable."}
+          Update-Quota
+        }catch{
+          $message="Foreground switch to '$targetId' failed: $($_.Exception.Message)"
+          [IO.File]::WriteAllText((Join-Path $script:dataDir 'display-error.txt'),$message,[Text.UTF8Encoding]::new($false))
+        }
       }
     }
     if($trackForegroundHost){
