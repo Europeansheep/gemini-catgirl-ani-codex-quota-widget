@@ -363,3 +363,73 @@ test('persistent usage client retries once on mid-query drop, recovers after tim
   }
   assert.equal(process.listenerCount('exit'),baselineExitListeners);
 });
+
+test('persistent usage client handles stdout EIO, stdout EOF, immediate close cancellation, and concurrent read serialization',async()=>{
+  const account={type:'chatgpt',email:'hardening@example.test',planType:'plus'};
+  let spawns=0;
+  let mode='ok';
+  const idsBySpawn=[];
+  const spawnProcess=()=>{
+    const id=++spawns;
+    const ids=[];
+    idsBySpawn.push(ids);
+    const proc=new EventEmitter();
+    proc.stdin=new PassThrough();proc.stdout=new PassThrough();proc.stderr=new PassThrough();
+    proc.killed=false;proc.exitCode=null;
+    proc.kill=()=>{proc.killed=true;};
+    let buf='';
+    proc.stdin.on('data',chunk=>{
+      buf+=chunk.toString();
+      let nl;
+      while((nl=buf.indexOf('\n'))>=0){
+        const req=JSON.parse(buf.slice(0,nl));buf=buf.slice(nl+1);
+        if(req.id===undefined)continue;
+        ids.push(req.id);
+        if(req.method==='initialize'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{}})+'\n'));
+        } else if(req.method==='account/read'){
+          if(mode==='stdout-eio' && id===1){
+            mode='ok';
+            queueMicrotask(()=>proc.stdout.emit('error',Object.assign(new Error('io'),{code:'EIO'})));
+          } else if(mode==='stdout-eof' && id===2){
+            mode='ok';
+            queueMicrotask(()=>proc.stdout.end());
+          } else if(mode==='hang-for-close'){
+            // Never reply; client.close() must settle promptly without spawning a retry.
+          } else {
+            queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{account}})+'\n'));
+          }
+        } else if(req.method==='account/rateLimits/read'){
+          queueMicrotask(()=>proc.stdout.write(JSON.stringify({id:req.id,result:{rateLimits:{planType:'plus',primary:w(30)}}})+'\n'));
+        }
+      }
+    });
+    return proc;
+  };
+  const client=createUsageClient({spawnProcess});
+  // Concurrent reads serialize cleanly on one session with strictly increasing IDs.
+  const [c1,c2]=await Promise.all([client.read('codex-a'),client.read('codex-a')]);
+  assert.equal(c1.ok,true);assert.equal(c2.ok,true);assert.equal(spawns,1);
+  assert.deepEqual(idsBySpawn[0],[1,2,3,4,5]);
+
+  // stdout EIO must not crash via readline and should transparently reconnect once.
+  mode='stdout-eio';
+  const afterEio=await client.read('codex-a');
+  assert.equal(afterEio.ok,true);assert.equal(spawns,2);
+
+  // stdout EOF without process exit must trigger prompt reconnect instead of hanging until timeout.
+  mode='stdout-eof';
+  const afterEof=await client.read('codex-a',{timeoutMs:2000});
+  assert.equal(afterEof.ok,true);assert.equal(spawns,3);
+
+  // client.close() settles an in-flight read immediately and prevents any retry spawn.
+  mode='hang-for-close';
+  const started=Date.now();
+  const pending=client.read('codex-a',{timeoutMs:10000});
+  await new Promise(resolve=>setTimeout(resolve,20));
+  client.close();
+  const cancelled=await pending;
+  assert.equal(cancelled.ok,false);
+  assert.ok(Date.now()-started<1000,'close() must settle in-flight query without waiting for timeout');
+  assert.equal(spawns,3,'close() must not trigger a reconnect spawn');
+});

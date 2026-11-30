@@ -109,33 +109,49 @@ export function resolveCodexExecutable(configuredPath,{env=process.env,platform=
 }
 
 // Only three read-only protocol methods are sent. There is no thread or model call.
+const NON_RETRYABLE_SPAWN_ERRORS=new Set(['ENOENT','EACCES','EPERM','EISDIR','ENOTDIR']);
+const RENAME_RETRY_CODES=new Set(['EPERM','EBUSY','EACCES']);
+const RENAME_WAIT_ARRAY=typeof SharedArrayBuffer==='function'?new Int32Array(new SharedArrayBuffer(4)):null;
+
 export function createUsageClient({spawnProcess=spawn}={}) {
   let session=null;
-  const closeSession=target=>{
+  let disposed=false;
+  let queue=Promise.resolve();
+  const closeSession=(target,abortMessage=null)=>{
     if(!target || target.closed)return;
     target.closed=true;
     if(session===target)session=null;
+    const pending=target.active;
+    target.active=null;
     try{target.lines?.close();}catch{}
     if(target.onProcessExit)process.removeListener('exit',target.onProcessExit);
     try{target.proc?.stdin.end();target.proc?.kill();}catch{}
+    if(abortMessage && pending)pending.onTransportFailure(abortMessage,null,false);
   };
   const openSession=cli=>{
     const proc=spawnProcess(cli,['app-server','--stdio'],{windowsHide:true,stdio:['pipe','pipe','pipe']});
     const target={cli,proc,lines:null,initialized:false,nextId:1,active:null,closed:false,onProcessExit:null};
-    target.onProcessExit=()=>closeSession(target);
+    target.onProcessExit=()=>closeSession(target,'Codex 額度服務已結束');
     process.once('exit',target.onProcessExit);
-    const failTransport=(message,errorCode)=>{
+    const failTransport=(message,errorCode=null,retryable=true)=>{
+      if(target.closed)return;
       const pending=target.active;
       target.active=null;
       closeSession(target);
-      pending?.onTransportFailure(message,errorCode);
+      pending?.onTransportFailure(message,errorCode,retryable);
     };
     proc.stderr.on('data',()=>{}).on('error',()=>{});
-    proc.on('error',error=>failTransport(error?.code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',error?.code));
-    proc.on('close',()=>failTransport('Codex 額度服務已結束'));
-    proc.stdout.on('error',()=>failTransport('Codex 額度連接已結束'));
-    proc.stdin.on('error',()=>failTransport('Codex 額度連接已結束'));
+    proc.on('error',error=>{
+      const code=error?.code??null;
+      const retryable=!NON_RETRYABLE_SPAWN_ERRORS.has(code);
+      failTransport(code==='ENOENT'?'未找到 Codex 程序，請檢查客戶端安裝':'無法啟動 Codex 額度服務',code,retryable);
+    });
+    proc.on('close',()=>failTransport('Codex 額度服務已結束',null,true));
+    proc.stdout.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
+    proc.stdin.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
     target.lines=readline.createInterface({input:proc.stdout});
+    target.lines.on('error',()=>failTransport('Codex 額度連接已結束',null,true));
+    target.lines.on('close',()=>failTransport('Codex 額度連接已結束',null,true));
     target.lines.on('line',line=>{target.active?.onLine(line);});
     session=target;
     return target;
@@ -162,7 +178,7 @@ export function createUsageClient({spawnProcess=spawn}={}) {
       send({id:expectedId,method:'account/read',params:{refreshToken:false}});
     };
     const active={
-      onTransportFailure:(message,errorCode)=>done(failure(message,errorCode),{retryableTransport:!errorCode}),
+      onTransportFailure:(message,errorCode,retryable)=>done(failure(message,errorCode),{retryableTransport:Boolean(retryable) && !disposed}),
       onLine:line=>{
         if(finished)return;
         if(line.length>2*1024*1024)return;
@@ -209,29 +225,36 @@ export function createUsageClient({spawnProcess=spawn}={}) {
       sendAccountRead();
     }
   });
-  const unavailable=()=>({ok:false,queryOk:false,error:'Codex 額度服務暫不可用',windows:[],...identifyPlan(null,null),accountKey:null,clearPrevious:true});
-  return {
-    async read(cli,{timeoutMs=18000,onAccount=()=>{}}={}) {
-      const startedAt=Date.now();
-      const canReuse=Boolean(session && !session.closed && session.cli===cli && !session.proc.killed && session.proc.exitCode==null);
-      if(!canReuse){
+  const unavailable=(error='Codex 額度服務暫不可用')=>({ok:false,queryOk:false,error,windows:[],...identifyPlan(null,null),accountKey:null,clearPrevious:true});
+  const runRead=async (cli,{timeoutMs=18000,onAccount=()=>{}}={})=>{
+    if(disposed)return unavailable('Codex 額度服務已結束');
+    const startedAt=Date.now();
+    const canReuse=Boolean(session && !session.closed && session.cli===cli && !session.proc.killed && session.proc.exitCode==null);
+    if(!canReuse){
+      closeSession(session);
+      try{openSession(cli);}catch{return unavailable();}
+    }
+    const first=await queryOnce(session,{timeoutMs,onAccount});
+    if(canReuse && first.retryableTransport && !disposed){
+      const remainingMs=timeoutMs-(Date.now()-startedAt);
+      if(remainingMs>250){
         closeSession(session);
         try{openSession(cli);}catch{return unavailable();}
+        const retried=await queryOnce(session,{timeoutMs:remainingMs,onAccount});
+        return retried.data;
       }
-      const first=await queryOnce(session,{timeoutMs,onAccount});
-      if(canReuse && first.retryableTransport){
-        const remainingMs=timeoutMs-(Date.now()-startedAt);
-        if(remainingMs>250){
-          closeSession(session);
-          try{openSession(cli);}catch{return unavailable();}
-          const retried=await queryOnce(session,{timeoutMs:remainingMs,onAccount});
-          return retried.data;
-        }
-      }
-      return first.data;
+    }
+    return first.data;
+  };
+  return {
+    read(cli,options={}) {
+      const task=queue.then(()=>runRead(cli,options));
+      queue=task.then(()=>{},()=>{});
+      return task;
     },
     close() {
-      closeSession(session);
+      disposed=true;
+      closeSession(session,'Codex 額度服務已結束');
     }
   };
 }
@@ -245,7 +268,16 @@ export async function readUsage(cli, {timeoutMs=18000,spawnProcess=spawn,onAccou
 export function atomicJson(file,data) {
   fs.mkdirSync(path.dirname(file),{recursive:true});
   const tmp=file+'.'+process.pid+'.'+randomUUID()+'.tmp';
-  try{fs.writeFileSync(tmp,JSON.stringify(data,null,2)+'\n');fs.renameSync(tmp,file);}
+  try{
+    fs.writeFileSync(tmp,JSON.stringify(data,null,2)+'\n');
+    for(let attempt=1;attempt<=4;attempt++){
+      try{fs.renameSync(tmp,file);return;}
+      catch(error){
+        if(attempt===4 || !RENAME_RETRY_CODES.has(error?.code))throw error;
+        if(RENAME_WAIT_ARRAY)Atomics.wait(RENAME_WAIT_ARRAY,0,0,10*attempt);
+      }
+    }
+  }
   finally{try{fs.unlinkSync(tmp);}catch{}}
 }
 
