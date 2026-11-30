@@ -1,8 +1,10 @@
-name: Verify Windows runtime and macOS companion
+name: Verify Windows runtime and portable ZIP
 on:
   pull_request:
   push:
+    branches: ["**"]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -28,21 +30,13 @@ jobs:
         working-directory: gpt-niang-usage
         run: npm run test:windows
       - name: Verify Windows packaging
-        run: python scripts/build-release.py
-  macos:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        run: |
+          python scripts/build-release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/prepare-release.py
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
         with:
-          node-version: '22'
-      - name: Shared Node runtime and crash recovery tests
-        working-directory: gpt-niang-usage
-        run: npm test
-      - name: Swift behavior tests
-        run: swift test --package-path macos
-      - name: Build native app bundle
-        run: ./script/build_and_run.sh --build-only
-      - name: Verify app signature
-        run: codesign --verify --deep --strict dist/GPTNiangMac.app
+          name: release-windows
+          path: dist/*-windows-portable.zip
+          if-no-files-found: error

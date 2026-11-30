@@ -1,15 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import https from 'node:https';
 import {createHash, randomUUID} from 'node:crypto';
 import {inflateRawSync} from 'node:zlib';
 import {spawn,spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {atomicJson} from './usage.mjs';
 
-export const DAY = 86400000;
-export const RELEASE_API = 'https://api.github.com/repos/T7moris/GPT-Niang/releases/latest';
-const RELEASE_PATH = '/T7moris/GPT-Niang/releases/download/';
 const MAX_ZIP = 50 * 1024 * 1024, MAX_EXPANDED = 100 * 1024 * 1024;
 const read = file => {try{return JSON.parse(fs.readFileSync(file,'utf8'));}catch{return null;}};
 const readTransaction = file => {
@@ -19,111 +15,10 @@ const readTransaction = file => {
   return record;
 };
 const alive = pid => {try{process.kill(pid,0);return true;}catch{return false;}};
-const pause = ms => new Promise(resolve=>setTimeout(resolve,ms));
-
 export function versionParts(version) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
   return match ? match.slice(1).map(BigInt) : null;
 }
-export function compareVersions(a,b) {
-  const left=versionParts(a), right=versionParts(b);
-  if(!left || !right)throw new Error('Invalid stable version');
-  for(let i=0;i<3;i++)if(left[i]!==right[i])return left[i]>right[i]?1:-1;
-  return 0;
-}
-export function updatePreferences(dataDir) {
-  return {automatic:read(path.join(dataDir,'update-preferences.json'))?.automatic !== false};
-}
-export function checkDue(state,startedAt,now=Date.now()) {
-  return now>=Math.max(startedAt+30000,Number(state?.nextCheckAt)||0);
-}
-export function isGitCheckout(directory) {
-  for(let dir=path.resolve(directory);;dir=path.dirname(dir)) {
-    if(fs.existsSync(path.join(dir,'.git')))return true;
-    if(path.dirname(dir)===dir)return false;
-  }
-}
-export function allowedUrl(value,{api=false}={}) {
-  const url=new URL(value);
-  if(url.protocol!=='https:' || url.username || url.password || url.port || url.hash)throw new Error('Untrusted update URL');
-  const host=url.hostname.toLowerCase();
-  const allowed=api ? value===RELEASE_API :
-    (host==='github.com' && url.pathname.startsWith(RELEASE_PATH)) ||
-    ['release-assets.githubusercontent.com','github-releases.githubusercontent.com'].includes(host);
-  if(!allowed)throw new Error('Untrusted update host');
-  return url;
-}
-
-// No token, cookie, proxy credentials or login configuration is read here.
-export async function download(url,{limit=MAX_ZIP,api=false,request=https.get,onProgress=()=>{},redirects=0}={}) {
-  allowedUrl(url,{api});
-  if(redirects>5)throw new Error('Too many update redirects');
-  return new Promise((resolve,reject)=>{
-    const req=request(url,{headers:{'User-Agent':'GPTNiangUsage-Updater','Accept':api?'application/vnd.github+json':'application/octet-stream'}},response=>{
-      const status=response.statusCode;
-      if([301,302,303,307,308].includes(status)) {
-        response.resume();
-        if(api){reject(new Error('Unexpected API redirect'));return;}
-        try{const next=new URL(response.headers.location,url).href;
-          download(next,{limit,request,onProgress,redirects:redirects+1}).then(resolve,reject);
-        }catch(error){reject(error);}return;
-      }
-      if(status!==200) {
-        response.resume();
-        const error=new Error('GitHub update request failed ('+status+')');
-        if(status===429 || (status===403 && response.headers['x-ratelimit-remaining']==='0')) {
-          const retry=response.headers['retry-after'];
-          const seconds=/^\d+$/.test(retry??'')?Number(retry)*1000:Date.parse(retry)-Date.now();
-          const reset=Number(response.headers['x-ratelimit-reset'])*1000-Date.now();
-          const hints=[seconds,reset].filter(value=>Number.isFinite(value)&&value>=0);
-          error.retryAfterMs=hints.length?Math.max(1000,...hints):DAY;
-        }
-        reject(error);return;
-      }
-      if(Number(response.headers['content-length'])>limit){response.destroy();reject(new Error('Update download exceeds size limit'));return;}
-      const chunks=[];let bytes=0;
-      response.on('data',chunk=>{
-        bytes+=chunk.length;
-        if(bytes>limit){response.destroy(new Error('Update download exceeds size limit'));return;}
-        chunks.push(chunk);try{onProgress(bytes);}catch(error){response.destroy(error);}
-      });
-      response.on('error',reject);
-      response.on('aborted',()=>reject(new Error('Update download interrupted')));
-      response.on('end',()=>resolve(Buffer.concat(chunks)));
-    });
-    req.on('error',reject);
-    req.setTimeout(30000,()=>req.destroy(new Error('Update download timed out')));
-  });
-}
-export function selectRelease(release,currentVersion) {
-  if(release.draft || release.prerelease || !versionParts(release.tag_name))return null;
-  if(compareVersions(release.tag_name,currentVersion)<=0)return null;
-  const version=release.tag_name.replace(/^v/,'');
-  const name=`gpt-niang-usage-widget-v${version}-windows.zip`;
-  const choose=name=>{
-    const matches=(release.assets??[]).filter(asset=>asset.name===name);
-    if(matches.length!==1)throw new Error('Required Windows release asset missing or duplicated');
-    const asset=matches[0];allowedUrl(asset.browser_download_url);
-    const expected=RELEASE_PATH+encodeURIComponent(release.tag_name)+'/'+encodeURIComponent(name);
-    if(new URL(asset.browser_download_url).hostname!=='github.com' || new URL(asset.browser_download_url).pathname!==expected)throw new Error('Release asset path mismatch');
-    if(asset.size>MAX_ZIP)throw new Error('Release asset exceeds size limit');
-    return asset;
-  };
-  return {version,zip:choose(name),sums:choose('SHA256SUMS.txt')};
-}
-export function verifyHash(bytes,sums,asset) {
-  const matching=sums.toString('utf8').split(/\r?\n/).filter(line=>line.slice(66).replace(/^\*/,'')===asset.name);
-  if(matching.length!==1 || !/^[a-f\d]{64} [ *]/i.test(matching[0]))throw new Error('Invalid release checksum file');
-  const hash=createHash('sha256').update(bytes).digest('hex');
-  if(hash!==matching[0].slice(0,64).toLowerCase())throw new Error('Release SHA256 mismatch');
-  verifyAssetDigest(bytes,asset);
-  return hash;
-}
-export function verifyAssetDigest(bytes,asset) {
-  if(asset.digest && asset.digest.toLowerCase()!=='sha256:'+createHash('sha256').update(bytes).digest('hex'))throw new Error('GitHub asset digest mismatch');
-  if(Number.isSafeInteger(asset.size) && asset.size!==bytes.length)throw new Error('GitHub asset size mismatch');
-}
-
 let crcTable;
 function crc32(bytes) {
   crcTable??=Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n&1)?0xedb88320^(n>>>1):n>>>1;return n>>>0;});
@@ -186,15 +81,6 @@ export function validatePackage(zip,version) {
   }
   for(const name of zip.files.keys())if(/(^|\/)(installation|settings|update-preferences|update-transaction)\.json$/i.test(name))throw new Error('Local state in release package');
 }
-export function extractPackage(zip,directory) {
-  fs.mkdirSync(directory,{recursive:true});
-  for(const {name,data} of zip.entries) {
-    const destination=path.join(directory,...name.split('/'));
-    if(name.endsWith('/'))fs.mkdirSync(destination,{recursive:true});
-    else {fs.mkdirSync(path.dirname(destination),{recursive:true});fs.writeFileSync(destination,data,{flag:'wx'});}
-  }
-  return path.join(directory,zip.root);
-}
 export function validateExtractedPackage(archive,candidate,version,hash) {
   const bytes=fs.readFileSync(archive);
   if(createHash('sha256').update(bytes).digest('hex')!==hash.toLowerCase())throw new Error('Downloaded archive changed');
@@ -236,101 +122,30 @@ export function acquireUpdateLock(agentDir) {
   return updateLockHandle(dir,owner);
 }
 const updateLockHandle=(dir,owner)=>({owner,release(){if(read(path.join(dir,'owner.json'))?.token===owner.token)fs.rmSync(dir,{recursive:true});}});
-function removeDownloadedJob(config,directory,token) {
-  const parent=path.resolve(config.dataDir,'updates'),target=path.resolve(directory);
-  if(!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(token) || target!==path.join(parent,token))throw new Error('Unsafe update cache cleanup path');
-  for(let current=target;;current=path.dirname(current)){
-    if(fs.existsSync(current) && fs.lstatSync(current).isSymbolicLink())throw new Error('Linked update cache cleanup path');
-    if(path.dirname(current)===current)break;
-  }
-  const inspect=directory=>{
-    for(const name of fs.readdirSync(directory)){
-      const child=path.join(directory,name),stat=fs.lstatSync(child);
-      if(stat.isSymbolicLink())throw new Error('Link in update cache');
-      if(stat.isDirectory())inspect(child);
-    }
-  };
-  if(fs.existsSync(target)){inspect(target);fs.rmSync(target,{recursive:true});}
-}
-function hasDownloadedJobs(config) {
-  const parent=path.join(config.dataDir,'updates');
-  try{return fs.readdirSync(parent).some(name=>fs.existsSync(path.join(parent,name,'update-job.json')));}catch{return false;}
-}
-export function installIdle(config,mode,now=Date.now()) {
-  const idle=read(path.join(config.dataDir,'update-idle.json')),worker=read(path.join(config.dataDir,'worker-status.json'));
-  return !!(idle && now-idle.at>=0 && now-idle.at<5000 && alive(idle.pid) && !idle.editor && !idle.menu && !idle.drag && !worker?.busy);
-}
-const jobs=new Map();
-export function runUpdate(config,options={}) {
-  const key=path.resolve(config.appDir);
-  if(jobs.has(key))return jobs.get(key);
-  const job=performUpdate(config,options).finally(()=>jobs.delete(key));jobs.set(key,job);return job;
-}
-async function performUpdate(config,{mode='manual',agentDir=config.updateAgent??path.join(process.env.LOCALAPPDATA??'','GPTNiangUsage','update-agent'),fetchBytes=download,cleanup=token=>new Promise((resolve,reject)=>{
-  const child=spawn(path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(agentDir,'update-helper.ps1'),'-Cleanup','-Token',token],{windowsHide:true,stdio:'ignore'});
-  child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error('更新檔案清理未完成，請關閉佔用舊檔案的程序後重試。')));
-}),waitIdle=async()=>{
-  while(!installIdle(config,mode)) {
-    if(mode.startsWith('automatic') && !updatePreferences(config.dataDir).automatic)return false;
-    const idle=read(path.join(config.dataDir,'update-idle.json'));
-    if(!idle || !alive(idle.pid) || Date.now()-idle.at>60000)throw new Error('Widget closed before update installation');
-    await pause(1000);
-  }return true;
-},launch=(journal,token)=>new Promise((resolve,reject)=>{
-  const child=spawn(path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(agentDir,'update-helper.ps1'),'-Token',token],{windowsHide:true,stdio:'ignore'});
-  child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error('Update installation failed; see recovery diagnostics')));
-})}={}) {
-  const automatic=mode.startsWith('automatic');
+export async function runUpdate(config,{mode='manual',agentDir,cleanup}={}) {
+  // Legacy update requests never fetch or install a release.
+  if(mode!=='cleanup')return;
+  agentDir??=config.updateAgent??path.join(process.env.LOCALAPPDATA??'','GPTNiangUsage','update-agent');
+  cleanup??=token=>new Promise((resolve,reject)=>{
+    const child=spawn(path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoProfile','-ExecutionPolicy','Bypass','-File',path.join(agentDir,'update-helper.ps1'),'-Cleanup','-Token',token],{windowsHide:true,stdio:'ignore'});
+    child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(new Error('更新檔案清理未完成，請關閉佔用舊檔案的程序後重新啟動。')));
+  });
+
   const stateFile=path.join(config.dataDir,'update-status.json');
-  const state=read(stateFile)??{};const report=value=>atomicJson(stateFile,Object.assign(state,value));
-  if(isGitCheckout(config.appDir)){report({phase:'source',message:'源碼目錄請使用 Git 更新，或另行安裝 Release。'});return;}
-  if(Date.now()<(state.retryAfterAt??0)){report({phase:'rate-limited',message:'GitHub 限流，請在允許重試的時間之後檢查。'});return;}
-  if(automatic && (!updatePreferences(config.dataDir).automatic || (mode==='automatic' && Date.now()<(state.nextCheckAt??0))))return;
-  let lock,jobDir;
-  try{lock=acquireUpdateLock(agentDir);}catch(error){report({phase:'failed',message:error.message,nextCheckAt:Date.now()+DAY});return;}
-  if(!lock)return;
+  let lock;
   try {
-    const oldJournal=readTransaction(path.join(agentDir,'update-transaction.json'));
-    if(oldJournal && !['committed','rolled-back'].includes(oldJournal.phase))throw new Error('Unfinished update requires recovery from the stable launcher');
-    if(mode==='cleanup' || oldJournal?.cleanupPending || hasDownloadedJobs(config)){
-      await cleanup(lock.owner.token);
-      if(readTransaction(path.join(agentDir,'update-transaction.json'))?.cleanupPending)throw new Error('Previous update cleanup is still pending');
-    }
-    if(mode==='cleanup')return;
-    report({phase:'checking',message:'正在檢查正式版…',nextCheckAt:Date.now()+DAY,retryAfterAt:0});
-    const release=JSON.parse((await fetchBytes(RELEASE_API,{api:true,limit:1024*1024})).toString('utf8'));
-    const selected=selectRelease(release,config.version);
-    if(!selected){report({phase:'current',message:'已是最新正式版。'});return;}
-    report({phase:'downloading',version:selected.version,message:'正在下載更新…',bytes:0});
-    const sums=await fetchBytes(selected.sums.browser_download_url,{limit:1024*1024});
-    verifyAssetDigest(sums,selected.sums);
-    let lastProgress=0;
-    const bytes=await fetchBytes(selected.zip.browser_download_url,{limit:MAX_ZIP,onProgress:bytes=>{if(Date.now()-lastProgress>500){lastProgress=Date.now();report({bytes});}}});
-    const hash=verifyHash(bytes,sums,selected.zip),zip=inspectZip(bytes);validatePackage(zip,selected.version);
-    const directory=path.join(config.dataDir,'updates',lock.owner.token);
-    fs.mkdirSync(path.dirname(directory),{recursive:true});fs.mkdirSync(directory);jobDir=directory;
-    atomicJson(path.join(jobDir,'update-job.json'),{schema:1,token:lock.owner.token,appDir:config.appDir,dataDir:config.dataDir});
-    const archive=path.join(jobDir,'release.zip');fs.writeFileSync(archive,bytes,{flag:'wx'});
-    const candidate=extractPackage(zip,path.join(jobDir,'package'));
-    report({phase:'waiting',message:'下載已校驗，等待桌寵空閑…'});
-    if(!await waitIdle()){report({phase:'cancelled',message:'自動更新已關閉。'});return;}
-    if(automatic && !updatePreferences(config.dataDir).automatic){report({phase:'cancelled',message:'自動更新已關閉。'});return;}
-    const journal={schema:1,token:lock.owner.token,phase:'prepared',appDir:config.appDir,dataDir:config.dataDir,root:path.dirname(config.appDir),candidate,archive,hash,version:selected.version,oldVersion:config.version,mode:automatic?'automatic':'manual',at:new Date().toISOString()};
-    atomicJson(path.join(agentDir,'update-transaction.json'),journal);
-    report({phase:'installing',message:'正在安裝更新…'});
-    await launch(journal,lock.owner.token);
+    lock=acquireUpdateLock(agentDir);
+    if(!lock)return;
+    const journalFile=path.join(agentDir,'update-transaction.json');
+    const journal=readTransaction(journalFile);
+    if(journal && !['committed','rolled-back'].includes(journal.phase))throw new Error('Unfinished update requires recovery from the stable launcher');
+    await cleanup(lock.owner.token);
+    if(readTransaction(journalFile)?.cleanupPending)throw new Error('Previous update cleanup is still pending');
+    if(read(stateFile)?.phase==='cleanup-failed')atomicJson(stateFile,{phase:'manual-only'});
   } catch(error) {
-    const finalJournal=read(path.join(agentDir,'update-transaction.json'));
-    report({phase:finalJournal?.token===lock.owner.token && finalJournal.phase==='rolled-back'?'rolled-back':'failed',message:error.message,nextCheckAt:Math.max(state.nextCheckAt??0,Date.now()+(error.retryAfterMs??DAY)),retryAfterAt:error.retryAfterMs?Date.now()+error.retryAfterMs:0});
+    atomicJson(stateFile,{phase:'cleanup-failed',message:error.message});
   } finally {
-    try {
-      if(jobDir){
-        const journal=read(path.join(agentDir,'update-transaction.json'));
-        if(!journal || journal.token!==lock.owner.token || ['committed','rolled-back'].includes(journal.phase)){
-          try{removeDownloadedJob(config,jobDir,lock.owner.token);}catch(error){report({cleanupPending:true,cleanupError:error.message});}
-        }
-      }
-    } finally {lock.release();}
+    lock?.release();
   }
 }
 
@@ -339,9 +154,10 @@ if(process.argv[1] && path.resolve(process.argv[1])===fileURLToPath(import.meta.
   if(process.argv[2]==='--validate-package'){
     validateExtractedPackage(process.argv[3],process.argv[4],process.argv[5],process.argv[6]);process.exit(0);
   }
+  if(process.argv[3]!=='cleanup')process.exit(0);
   const config=read(process.argv[2]);
   if(!config?.appDir || !config.dataDir || !versionParts(config.version) || path.resolve(config.appDir)!==path.dirname(path.resolve(process.argv[2])))throw new Error('Invalid updater configuration');
   const agentDir=config.updateAgent??path.join(process.env.LOCALAPPDATA,'GPTNiangUsage','update-agent'),binding=read(path.join(agentDir,'binding.json'));
   if(!binding || path.resolve(binding.appDir)!==path.resolve(config.appDir) || path.resolve(binding.dataDir)!==path.resolve(config.dataDir))throw new Error('Updater installation binding mismatch');
-  await runUpdate(config,{mode:['automatic','automatic-enabled','cleanup'].includes(process.argv[3])?process.argv[3]:'manual'});
+  await runUpdate(config,{mode:'cleanup',agentDir});
 }

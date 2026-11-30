@@ -1,6 +1,6 @@
 # Gemini 貓娘額度桌寵｜Antigravity & Codex 雙生版
 
-> **社群衍生版（Windows）**：本專案為基於 [`T7moris/GPT-Niang`](https://github.com/T7moris/GPT-Niang)（已整合上游 `v1.3.6` 穩定性修補）的**非官方 Windows 社群衍生版**，聚焦 Windows 雙宿主（Antigravity ⇄ Codex）擴充與可攜免安裝啟動；完整 Fork 保留的上游其他平台檔案不代表本版新增功能支援 macOS 或 Linux。
+> **社群衍生版 v1.1.0（Windows）**：本專案為基於 [`T7moris/GPT-Niang`](https://github.com/T7moris/GPT-Niang)（已整合上游 `v1.3.6` 穩定性修補）的**非官方 Windows 社群衍生版**，聚焦 Windows 雙宿主（Antigravity ⇄ Codex）擴充與可攜免安裝啟動。本衍生版的 CI 與發行包以 Windows 為範圍，儲存庫保留上游 macOS 原始碼供參考。
 
 讓藍紫髮異色瞳的 Gemini 貓娘與白髮龍娘，一起在桌面陪你看 Antigravity 與 Codex 的剩餘額度。
 
@@ -22,8 +22,8 @@ Windows 雙生桌寵程式位於 [`gpt-niang-usage/`](gpt-niang-usage/)。下文
 - **雙角色切換與雙開同伴**：保留原版「龍娘 (Codex)」，新增「貓娘 (Gemini)」（對應 Antigravity）。按 `Alt+Q` 或點左上角 `✦` 可切換角色；按 `Alt+W` 可開啟雙生同伴副視窗，兩個角色同時停駐桌面、高 DPI 自動避讓並各自保存狀態；雙開期間自動鎖定主角色避免被前景切換互相覆蓋，關閉主視窗時一併優雅清理副視窗。
 - **依前景宿主自動跟隨變身**：支援依目前前景視窗自動切換龍娘／貓娘，只認經過程序身分、同 Session 與執行檔路徑白名單確認的 Codex 與 Antigravity（含 `2.35+` 無 `WS_EX_APPWINDOW` 主視窗）頂層視窗，不會被同名瀏覽器分頁或偽造程序誤觸。
 - **Antigravity 本機即時額度與點擊循環**：優先透過 Antigravity 官方 CLI `/quota`（失敗時自動退回語言伺服器本機介面）讀取實際模型群組與方案資訊；展開後連點貓娘本體依固定順位循環「`Gemini Models` → `Claude & GPT` → 一句隨機語錄 → `Gemini Models`……」。
-- **後台穩定性與無閃窗改進**：Codex 額度查詢改採常駐 `codex app-server` 連線重用並具備傳輸斷線自動重試與原子寫檔重試，消除背景定時查詢造成的隱藏主控台閃爍；一併整合上游 `v1.3.6` 穩定性修補（含工作區發現超時直讀備援、桌面冷啟動定位、自訂音效備份保護與更新檢查強化）。
-- **對話完成提醒與鏡像隔離**：增量解析本機 Antigravity `transcript.jsonl` 與 Codex 完成事件，保留雙引擎通知順序；鏡像版使用獨立狀態目錄與更新代理路徑，不會複製原版 `LocalCache` 快照，也不會啟用原版自動覆寫更新。
+- **後台穩定性與無閃窗改進**：Codex 額度查詢改採常駐 `codex app-server` 連線重用並具備傳輸斷線自動重試與原子寫檔重試，消除背景定時查詢造成的隱藏主控台閃爍；一併整合上游 `v1.3.6` 穩定性修補（含工作區發現超時直讀備援、桌面冷啟動定位、自訂音效備份保護與本機版本復原）。
+- **對話完成提醒與鏡像隔離**：增量解析本機 Antigravity `transcript.jsonl` 與 Codex 完成事件，保留雙引擎通知順序。可攜版使用解壓資料夾內的獨立狀態目錄。
 
 ## 能做什麼
 
@@ -59,7 +59,7 @@ Windows 雙生桌寵程式位於 [`gpt-niang-usage/`](gpt-niang-usage/)。下文
 
 ### 推薦方式：可攜式啟動
 
-1. 從 [發行頁](https://github.com/Europeansheep/gemini-catgirl-ani-codex-quota-widget/releases) 下載並完整解壓到長期保留的位置（或直接 clone 本儲存庫）。
+1. 從 [GitHub Releases](https://github.com/Europeansheep/gemini-catgirl-ani-codex-quota-widget/releases) 下載 `*-windows-portable.zip` 與 `SHA256SUMS.txt`。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 比對 ZIP 校驗值，再完整解壓到長期保留的位置。
 2. 進入 `gpt-niang-usage` 目錄，雙擊 **`打開雙生桌寵(鏡像版).cmd`**。若從儲存庫根目錄開啟終端機，請執行：
    ```powershell
    Set-Location -LiteralPath ".\gpt-niang-usage"
@@ -70,11 +70,17 @@ Windows 雙生桌寵程式位於 [`gpt-niang-usage/`](gpt-niang-usage/)。下文
 
 > **與原版註冊式安裝的區別**：目錄內仍保留上游的 `Install.ps1`（`安装GPT娘.cmd`）與 `Uninstall.ps1`（`停用GPT娘.cmd`），但為避免覆寫已存在的原版 `GPT-Niang` 排程或捷徑，安裝器偵測到既有安裝時會安全拒絕覆寫（**安全拒絕不等於可與原版排程無條件並存**）。若你本機已有原版，請直接使用上方可攜啟動入口。
 
+### 手動更新
+
+在桌寵右鍵選單選擇「更新 → 開啟 GitHub Releases」。先關閉舊版桌寵並備份自訂內容，再將新版解壓到新資料夾，以可攜入口啟動。保留舊資料夾供日後取回設定。可攜式與註冊式啟動都採手動更新。
+
+介面與套件顯示衍生版版號。發行包的 `local-build.json` 記錄上游 `v1.3.6` 及其標籤提交，供追溯穩定性修補的來源。
+
 ## 資料與隱私
 
 - **無自架伺服器與本機查詢邊界**：雖不需使用者架設額外後端，但仍依賴本機已安裝登入的 Codex 與 Antigravity 服務及其對應的服務端連線。Antigravity 額度整合依賴目前版本的本機 CLI／內部介面（非 Google 承諾穩定的公開 API），日後客戶端更新可能需要配合調整。
 - **不保存權杖與完整帳號回應**：Codex 透過唯讀 `account/read` 與 `account/rateLimits/read` 查詢，不保存登入憑證、電子郵件或對話正文，帳號指紋僅用於隔離快照；若遇工作區發現超時而直讀官方額度，則標示「帳戶待確認」且不沿用無法驗證歸屬的舊快照。`agy-quota.mjs` 退回本機語言伺服器時僅於記憶體使用執行中行程的 CSRF Token，不寫入快取檔。
-- **獨立狀態與更新防護**：可攜啟動會動態產生本機設定，將資料存在本目錄 `state/`（雙開副視窗獨立使用 `state/companion-state/`），更新代理路徑獨立設為 `%LOCALAPPDATA%\GPTNiangMirror\update-agent`。未綁定更新代理的源碼／鏡像目錄與雙開副視窗會停用原版自動更新。
+- **獨立狀態與更新防護**：可攜啟動會動態產生本機設定，將資料存在本目錄 `state/`（雙開副視窗獨立使用 `state/companion-state/`），更新代理路徑獨立設為 `%LOCALAPPDATA%\GPTNiangMirror\update-agent`。註冊式安裝保留舊更新交易的本機復原與清理功能。
 - **排除清單**：`.gitignore` 已排除 `state/`、`logs/`、`update-agent/`、`installation.json`、`.mcp.json`、`preview.png`、`*.tmp`／`*.bak`、測試角色夾具、`.env*` 與常見金鑰／憑證檔。
 
 <details>
@@ -98,7 +104,7 @@ Windows 雙生桌寵程式位於 [`gpt-niang-usage/`](gpt-niang-usage/)。下文
 
 ## 測試與限制
 
-本版於 Windows（PowerShell 5.1 STA、Node.js 20+）完成自動化單元與回歸測試。可於 `gpt-niang-usage` 目錄執行：
+Windows CI 執行 Node 執行期、PowerShell 安裝與 WPF 回歸測試，並驗證可攜 ZIP。從儲存庫的 `gpt-niang-usage` 目錄可執行：
 
 ```powershell
 npm test

@@ -62,11 +62,10 @@ function Compress-TestPackage([string]$Directory,[string]$Archive) {
     }
   }finally{$zip.Dispose()}
 }
-function Wait-IsolatedProcess($Process,[switch]$Idle,[switch]$ExpectFailure) {
+function Wait-IsolatedProcess($Process,[switch]$ExpectFailure) {
   $deadline=[DateTime]::UtcNow.AddSeconds(90)
   $diagnostics=@{}
   while(!$Process.HasExited){
-    if($Idle){Write-WidgetSupervisorJson (Join-Path $data 'update-idle.json') @{at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();pid=$PID;menu=$false;drag=$false;editor=$false}}
     if([DateTime]::UtcNow-gt $deadline){$Process.Kill();throw 'Integration process timed out.'}
     foreach($file in @((Join-Path $agent 'update-diagnostic.txt'),(Join-Path $data 'supervisor-error.txt'),(Join-Path $data 'supervisor-status.json'))){if(Test-Path -LiteralPath $file){$diagnostics[$file]=[IO.File]::ReadAllText($file)}}
     Start-Sleep -Milliseconds 500
@@ -94,27 +93,11 @@ try {
   $archive=Join-Path $job 'release.zip'
   Compress-TestPackage $candidate $archive
   Write-WidgetSupervisorJson (Join-Path $agent 'update-transaction.json') @{schema=1;token=$lock.Token;phase='prepared';root=(Split-Path $app -Parent);appDir=$app;dataDir=$data;candidate=$candidate;archive=$archive;hash=(Get-WidgetFileHash $archive);version='1.3.3';oldVersion='1.3.2';mode='manual'}
-  Wait-IsolatedProcess (Start-IsolatedPowerShell (Join-Path $agent 'update-helper.ps1') ('-Token '+$lock.Token)) -Idle
+  Wait-IsolatedProcess (Start-IsolatedPowerShell (Join-Path $agent 'update-helper.ps1') ('-Token '+$lock.Token)) -ExpectFailure
   $journal=Read-WidgetUpdateJson (Join-Path $agent 'update-transaction.json')
-  if($journal.phase-ne 'committed'){throw ('Real upgrade did not commit: '+$journal.phase)}
-  if((Read-WidgetUpdateJson (Join-Path $app 'installation.json')).version-ne '1.3.3'){throw 'Real upgraded manifest registration missing.'}
-  if((Read-WidgetUpdateJson (Join-Path $data 'update-preferences.json')).automatic){throw 'Real upgrade lost disabled preference.'}
-  Write-Output 'PASS real upgrade, enabled Codex plugin version, stable supervisor heartbeat and retained preference'
-  Exit-WidgetUpdateLock $lock;$lock=$null
-
-  $lock=Enter-WidgetUpdateLock
-  $job=Join-Path $data ('updates\'+$lock.Token);$candidate=Join-Path $job 'package\bundle'
-  Copy-TestPackage $candidate '1.3.4'
-  $brokenInstaller=Join-Path $candidate 'gpt-niang-usage\Install.ps1'
-  $text=[IO.File]::ReadAllText($brokenInstaller)
-  $text=$text.Replace('$appDir=$PSScriptRoot',"throw 'Deliberate isolated installer failure.'"+[Environment]::NewLine+'$appDir=$PSScriptRoot')
-  [IO.File]::WriteAllText($brokenInstaller,$text,[Text.UTF8Encoding]::new($false))
-  $archive=Join-Path $job 'release.zip'
-  Compress-TestPackage $candidate $archive
-  Write-WidgetSupervisorJson (Join-Path $agent 'update-transaction.json') @{schema=1;token=$lock.Token;phase='prepared';root=(Split-Path $app -Parent);appDir=$app;dataDir=$data;candidate=$candidate;archive=$archive;hash=(Get-WidgetFileHash $archive);version='1.3.4';oldVersion='1.3.3';mode='manual'}
-  Wait-IsolatedProcess (Start-IsolatedPowerShell (Join-Path $agent 'update-helper.ps1') ('-Token '+$lock.Token)) -Idle -ExpectFailure
-  if((Read-WidgetUpdateJson (Join-Path $agent 'update-transaction.json')).phase-ne 'rolled-back'){throw 'Real installation failure did not restore the previous version.'}
-  Write-Output 'PASS real failed installer restores and re-registers previous plugin'
+  if($journal.phase-ne 'prepared'){throw ('Manual update entry modified the journal: '+$journal.phase)}
+  if((Read-WidgetUpdateJson (Join-Path $app 'installation.json')).version-ne '1.3.2'){throw 'The installed version changed.'}
+  Write-Output 'PASS bound installation refuses to apply the staged update'
   Exit-WidgetUpdateLock $lock;$lock=$null
 
   # Simulate power loss after the old root rename. Start the real scheduled entry,
@@ -123,7 +106,7 @@ try {
   $lock=Enter-WidgetUpdateLock;$token=$lock.Token;$root=Split-Path $app -Parent
   $job=Join-Path $data ('updates\'+$token);$candidate=Join-Path $job 'package\bundle'
   $null=New-Item -ItemType Directory -Path $candidate -Force
-  Write-WidgetSupervisorJson (Join-Path $agent 'update-transaction.json') @{schema=1;token=$token;phase='moving-new';root=$root;appDir=$app;dataDir=$data;candidate=$candidate;archive=(Join-Path $job 'release.zip');version='1.3.4';oldVersion='1.3.3';mode='manual'}
+  Write-WidgetSupervisorJson (Join-Path $agent 'update-transaction.json') @{schema=1;token=$token;phase='moving-new';root=$root;appDir=$app;dataDir=$data;candidate=$candidate;archive=(Join-Path $job 'release.zip');version='1.3.3';oldVersion='1.3.2';mode='manual'}
   [IO.Directory]::Move($root,($root+'.backup-'+$token))
   Exit-WidgetUpdateLock $lock;$lock=$null
   Start-ScheduledTask -TaskName $taskName

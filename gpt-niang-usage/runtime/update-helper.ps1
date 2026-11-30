@@ -290,6 +290,7 @@ function Invoke-WidgetUpdateTransaction($Journal,[string]$AgentDir,[string]$Toke
 }
 
 if($FunctionsOnly){return}
+if(!$Recover -and !$Cleanup){throw 'Updates are installed manually from the derivative GitHub Releases page.'}
 $agentDir=$PSScriptRoot
 $lock=$null
 try {

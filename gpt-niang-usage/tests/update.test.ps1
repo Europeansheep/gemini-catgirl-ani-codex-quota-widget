@@ -254,20 +254,31 @@ try {
   }finally{Exit-WidgetUpdateLock $lock}
   $script:dataDir=Join-Path $testRoot 'ui-preferences';$null=New-Item -ItemType Directory -Path $script:dataDir
   $script:settingsMenuUi=@{}
-  Initialize-WidgetUpdater;Assert $script:autoUpdate 'WPF automatic-update default is on'
-  Set-WidgetAutomaticUpdate $false;Initialize-WidgetUpdater;Assert (!$script:autoUpdate) 'WPF toggle survives initialization'
+  $script:appDir=Join-Path $testRoot 'ui-app';$script:configPath=Join-Path $script:appDir 'installation.json'
+  $script:config=@{nodePath=(Get-Command node.exe -ErrorAction Stop).Source}
+  $probe=Join-Path $script:appDir 'runtime\update.mjs'
+  $null=New-Item -ItemType Directory -Path (Split-Path $probe -Parent) -Force
+  [IO.File]::WriteAllText($probe, 'import fs from "node:fs";fs.appendFileSync(process.argv[2]+".args",process.argv[3]+"\n");')
+  $preferences=Join-Path $script:dataDir 'update-preferences.json'
+  Write-WidgetSupervisorJson $preferences @{automatic=$true}
   $script:context=[pscustomobject]@{IsOpen=$false};$script:disposedUpdater=$false
-  $script:updateProcess=[pscustomobject]@{HasExited=$true;ExitCode=12}
-  $script:updateProcess|Add-Member ScriptMethod Dispose {$script:disposedUpdater=$true}
-  $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  Initialize-WidgetUpdater
+  $now=$script:updateCleanupAt
   Tick-WidgetUpdater $now
+  Assert (!$script:updateCleanupProcess -and !(Test-Path -LiteralPath ($script:configPath+'.args'))) 'Unbound portable mode starts no updater despite legacy preference'
+  Write-WidgetSupervisorJson (Join-Path $script:agent 'binding.json') @{appDir=$script:appDir;dataDir=$script:dataDir}
+  Initialize-WidgetUpdater
+  $now=$script:updateCleanupAt
+  Tick-WidgetUpdater $now
+  Assert ($script:updateCleanupProcess -and $script:updateCleanupProcess.WaitForExit(10000)) 'Bound installation finishes its startup cleanup'
+  Tick-WidgetUpdater ($now+86400000)
+  Assert (([IO.File]::ReadAllText($script:configPath+'.args')).Trim()-ceq 'cleanup') 'Old enabled preference can only trigger local cleanup'
+  Assert ((Read-WidgetUpdateJson $preferences).automatic) 'Legacy preference is preserved on disk'
+  $script:updateCleanupProcess=[pscustomobject]@{HasExited=$true;ExitCode=12}
+  $script:updateCleanupProcess|Add-Member ScriptMethod Dispose {$script:disposedUpdater=$true}
+  Tick-WidgetUpdater ($now+86400001)
   $failed=Read-WidgetUpdateJson (Join-Path $script:dataDir 'update-status.json')
-  Assert ($failed.phase-eq 'failed' -and $failed.nextCheckAt-ge $now+86400000 -and $script:disposedUpdater -and !$script:updateProcess) 'unexpected updater exit reports failure, releases its handle and delays background retries'
-  $script:startedModes=New-Object 'Collections.Generic.List[string]'
-  function Start-WidgetUpdate([string]$Mode){$script:startedModes.Add($Mode)}
-  $script:updateStartedAt=$now-30000;$script:updateLastTick=0
-  Tick-WidgetUpdater $now
-  Assert ($script:startedModes.Count-eq 1 -and $script:startedModes[0]-eq 'cleanup') 'startup retries cleanup even when automatic updates are disabled'
+  Assert ($failed.phase-eq 'cleanup-failed' -and $script:disposedUpdater -and !$script:updateCleanupProcess) 'Unexpected cleanup exit reports failure and releases its handle'
   Write-Output ("All $checks isolated Windows updater assertions passed.")
 } finally {
   Assert-WidgetUpdateChildPath $testRoot ([IO.Path]::GetTempPath())

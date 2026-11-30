@@ -110,10 +110,12 @@ try{
   Assert-Equal $script:autoQuoteIntervalSeconds 900 'Disabling remembers the selected interval'
   Assert-Equal $script:settingsMenuUi.AutoQuoteEnabled.StaysOpenOnClick $true 'Toggle retains the menu'
   Assert-Equal $script:settingsMenuUi.UpdateVersion.Header '當前版本：1.3.2' 'Update menu shows actual version'
-  Assert-Equal $script:settingsMenuUi.AutoUpdate.IsChecked $true 'Automatic updates are on initially'
-  $script:settingsMenuUi.AutoUpdate.IsChecked=$false
-  $script:settingsMenuUi.AutoUpdate.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
-  Assert-Equal (Read-WidgetUpdateJson (Join-Path $script:dataDir 'update-preferences.json')).automatic $false 'Menu toggle persists separately'
+  Assert-Equal ($null-eq $script:settingsMenuUi.AutoUpdate) $true 'Automatic update toggle is absent'
+  function Start-Process([string]$FilePath) {$script:releasePage=$FilePath}
+  $releaseItem=$script:settingsMenuUi.Updates.Items | Where-Object {$_.Header-eq '開啟 GitHub Releases'}
+  $releaseItem.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.MenuItem]::ClickEvent))
+  Assert-Equal $script:releasePage 'https://github.com/Europeansheep/gemini-catgirl-ani-codex-quota-widget/releases' 'Manual update opens the derivative release page'
+  Assert-Equal (Test-Path -LiteralPath (Join-Path $script:dataDir 'update-preferences.json')) $false 'Manual update does not write preferences'
   Assert-Equal $script:settingsMenuUi.Topmost.Visibility Collapsed 'Window mode hides topmost'
   Assert-Equal $script:settingsMenuUi.TopmostDivider.Visibility Collapsed 'Window mode hides its divider'
   foreach($name in @('Follow','Desktop','Topmost','Hide','Sound','Tap')){

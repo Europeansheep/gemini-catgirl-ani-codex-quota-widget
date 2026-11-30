@@ -23,6 +23,9 @@ function Write-MirrorFile([string]$Path, [string]$Content, [switch]$CreateOnly) 
 }
 
 $appDir = Split-Path $PSScriptRoot -Parent
+$package = Get-Content -LiteralPath (Join-Path $appDir 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$version = [string]$package.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version in package.json.' }
 $mirrorStateDir = Join-Path $appDir 'state'
 New-Item -ItemType Directory -Path $mirrorStateDir -Force | Out-Null
 
@@ -59,7 +62,6 @@ if ($existingCfg -and $existingCfg.codexPath -and (Test-Path -LiteralPath ([stri
 }
 
 $startupShortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'GPT Niang Mirror.lnk'
-$version = if ($existingCfg -and $existingCfg.version) { [string]$existingCfg.version } else { '1.3.5' }
 $installedAt = if ($existingCfg -and $existingCfg.installedAt) { [string]$existingCfg.installedAt } else { [DateTime]::UtcNow.ToString('o') }
 
 $expectedCfg = [ordered]@{

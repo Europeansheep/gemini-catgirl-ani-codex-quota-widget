@@ -4,11 +4,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {EventEmitter} from 'node:events';
-import {Readable} from 'node:stream';
 import {deflateRawSync} from 'node:zlib';
 import {spawn,spawnSync} from 'node:child_process';
-import {compareVersions,versionParts,selectRelease,verifyHash,inspectZip,validatePackage,extractPackage,validateExtractedPackage,safeZipName,allowedUrl,download,runUpdate,acquireUpdateLock,updatePreferences,checkDue,installIdle,DAY,RELEASE_API} from '../runtime/update.mjs';
+import {fileURLToPath} from 'node:url';
+import {versionParts,inspectZip,validatePackage,validateExtractedPackage,safeZipName,runUpdate,acquireUpdateLock} from '../runtime/update.mjs';
 import {requestRefresh} from '../runtime/refresh-client.mjs';
 
 const required=JSON.parse(fs.readFileSync(new URL('../runtime/install-files.json',import.meta.url),'utf8'));
@@ -32,40 +31,21 @@ function packageFiles(version='1.3.3') {
   files['GPT娘额度挂件/gpt-niang-usage/runtime/install-files.json']=JSON.stringify(required);
   files['GPT娘额度挂件/.agents/plugins/marketplace.json']='{}';return files;
 }
-function release(bytes,version='1.3.3') {
-  const name=`gpt-niang-usage-widget-v${version}-windows.zip`,base=`https://github.com/T7moris/GPT-Niang/releases/download/v${version}/`;
-  return {tag_name:'v'+version,assets:[{name,browser_download_url:base+name,size:bytes.length,digest:'sha256:'+createHash('sha256').update(bytes).digest('hex')},{name:'SHA256SUMS.txt',browser_download_url:base+'SHA256SUMS.txt'}]};
-}
 function temporary(t) {
   // macOS exposes its temporary directory through /var -> /private/var.
   // Give the Windows updater fixture a canonical path without weakening link checks.
   const dir=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'gpt-niang-update-')));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));return dir;
 }
-function setup(t,bytes=zipFixture(packageFiles())) {
-  const dir=temporary(t),config={appDir:path.join(dir,'app','gpt-niang-usage'),dataDir:path.join(dir,'data'),version:'1.3.2'};
-  fs.mkdirSync(config.appDir,{recursive:true});fs.mkdirSync(config.dataDir);
-  const source=release(bytes),sums=Buffer.from(createHash('sha256').update(bytes).digest('hex')+'  '+source.assets[0].name+'\n');
-  const options={agentDir:path.join(dir,'agent'),waitIdle:async()=>true,fetchBytes:async url=>url===RELEASE_API?Buffer.from(JSON.stringify(source)):url.endsWith('SHA256SUMS.txt')?sums:bytes,launch:async()=>{options.installs++;},installs:0};
-  return {dir,config,options,source,sums};
+function setup(t) {
+  const dir=temporary(t),config={appDir:path.join(dir,'app','gpt-niang-usage'),dataDir:path.join(dir,'data'),version:'1.1.0',updateAgent:path.join(dir,'agent')};
+  fs.mkdirSync(config.appDir,{recursive:true});
+  fs.mkdirSync(config.dataDir);
+  return config;
 }
-test('stable versions compare numerically and ignore same versions, prereleases and downgrades',()=>{
-  assert.equal(compareVersions('v1.10.0','1.9.99'),1);assert.equal(compareVersions('2.0.0','10.0.0'),-1);
-  assert.equal(compareVersions('999999999999999999.0.0','999999999999999998.9.9'),1);
+test('the updater configuration accepts only stable versions',()=>{
+  assert.deepEqual(versionParts('v1.1.0'),[1n,1n,0n]);
   for(const version of ['1.3.3-rc.1','01.3.3','1.3','1.3.3+repack'])assert.equal(versionParts(version),null);
-  const r=release(Buffer.alloc(0));assert.equal(selectRelease(r,'1.3.3'),null);assert.equal(selectRelease(r,'2.0.0'),null);
-  assert.equal(selectRelease({...r,prerelease:true},'1.3.2'),null);assert.equal(selectRelease({...r,draft:true},'1.3.2'),null);
-});
-test('release URLs are fixed and arbitrary hosts or assets are rejected',()=>{
-  for(const url of ['http://github.com/test','https://example.com/file','https://user:pass@github.com/T7moris/GPT-Niang/releases/download/x/a','https://github.com/evil/repo/releases/download/x/a','https://api.github.com/repos/evil/repo/releases/latest'])assert.throws(()=>allowedUrl(url));
-  allowedUrl(RELEASE_API,{api:true});allowedUrl('https://release-assets.githubusercontent.com/x?signature=value');
-  const r=release(Buffer.alloc(0));r.assets[0].browser_download_url=r.assets[0].browser_download_url.replace('/v1.3.3/','/v9.0.0/');assert.throws(()=>selectRelease(r,'1.3.2'));
-});
-test('SHA256SUMS and optional GitHub digest must both match',()=>{
-  const bytes=Buffer.from('payload'),r=release(bytes),asset=r.assets[0],sums=Buffer.from(asset.digest.slice(7)+'  '+asset.name+'\n');
-  assert.equal(verifyHash(bytes,sums,asset),asset.digest.slice(7));
-  assert.throws(()=>verifyHash(Buffer.from('wrong'),sums,asset));assert.throws(()=>verifyHash(bytes,sums,{...asset,digest:'sha256:'+'0'.repeat(64)}));
-  assert.throws(()=>verifyHash(bytes,Buffer.concat([sums,sums]),asset));
 });
 test('ZIP validation rejects traversal, Windows invalid names, links, executables and duplicates',()=>{
   for(const name of ['../bad','root/../bad','/bad','root\\bad','root/a:stream','root/CON.txt','root/a.','root/b ','root/a.exe','root/b.DLL','root/.git/config'])assert.throws(()=>safeZipName(name));
@@ -87,109 +67,88 @@ test('version and required-file validation rejects incomplete packages',()=>{
   const files=packageFiles();delete files['GPT娘额度挂件/gpt-niang-usage/runtime/watch.mjs'];assert.throws(()=>validatePackage(inspectZip(zipFixture(files)),'1.3.3'));
 });
 test('candidate files are compared to the validated archive again before replacement',t=>{
-  const dir=temporary(t),bytes=zipFixture(packageFiles()),archive=path.join(dir,'release.zip');fs.writeFileSync(archive,bytes);
-  const hash=createHash('sha256').update(bytes).digest('hex'),candidate=extractPackage(inspectZip(bytes),path.join(dir,'extracted'));
+  const dir=temporary(t),files=packageFiles(),bytes=zipFixture(files),archive=path.join(dir,'release.zip');
+  fs.writeFileSync(archive,bytes);
+  const hash=createHash('sha256').update(bytes).digest('hex'),candidate=path.join(dir,'GPT娘额度挂件');
+  for(const [name,data] of Object.entries(files)){
+    const file=path.join(dir,name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data);
+  }
   validateExtractedPackage(archive,candidate,'1.3.3',hash);
   fs.writeFileSync(path.join(candidate,'gpt-niang-usage','Install.ps1'),'changed');
   assert.throws(()=>validateExtractedPackage(archive,candidate,'1.3.3',hash));
 });
-test('manual checks also respect a persisted Retry-After deadline',async t=>{
-  const {config,options}=setup(t);let requests=0;
-  options.fetchBytes=async()=>{requests++;throw Object.assign(new Error('Rate limited'),{retryAfterMs:DAY*2});};
-  await runUpdate(config,options);await runUpdate(config,options);assert.equal(requests,1);assert.equal(options.installs,0);
+test('manual and old automatic modes perform no network or installation work',async t=>{
+  for(const bound of [false,true]){
+    const config=setup(t),preferences=path.join(config.dataDir,'update-preferences.json');
+    fs.writeFileSync(preferences,'{"automatic":true}');
+    const configFile=path.join(config.appDir,'installation.json');
+    fs.writeFileSync(configFile,JSON.stringify(config));
+    if(bound){
+      fs.mkdirSync(config.updateAgent);
+      fs.writeFileSync(path.join(config.updateAgent,'binding.json'),JSON.stringify(config));
+      fs.writeFileSync(path.join(config.updateAgent,'update-transaction.json'),'{"phase":"prepared"}');
+    }
+    const before=bound?fs.readdirSync(config.updateAgent):null;
+    const unexpected=()=>assert.fail('Update requested an external operation');
+    for(const mode of ['manual','automatic','automatic-enabled']){
+      await runUpdate(config,{mode,fetchBytes:unexpected,launch:unexpected,cleanup:unexpected});
+      if(process.platform==='win32'){
+        const entry=fileURLToPath(new URL('../runtime/update.mjs',import.meta.url));
+        const result=spawnSync(process.execPath,[entry,configFile,mode],{windowsHide:true,encoding:'utf8',timeout:5000});
+        assert.equal(result.status,0,result.stderr);
+      }
+    }
+    assert.deepEqual(fs.readdirSync(config.dataDir),['update-preferences.json']);
+    assert.equal(fs.readFileSync(preferences,'utf8'),'{"automatic":true}');
+    if(bound){
+      assert.deepEqual(fs.readdirSync(config.updateAgent),before);
+      assert.equal(fs.readFileSync(path.join(config.updateAgent,'update-transaction.json'),'utf8'),'{"phase":"prepared"}');
+    }else assert.equal(fs.existsSync(config.updateAgent),false);
+  }
 });
-test('auto preferences default on, persist off, and checks wait 30 seconds or a daily deadline',t=>{
-  const dir=temporary(t);assert.equal(updatePreferences(dir).automatic,true);
-  fs.writeFileSync(path.join(dir,'update-preferences.json'),'{"automatic":false}');assert.equal(updatePreferences(dir).automatic,false);
-  assert.equal(checkDue(null,1000,30999),false);assert.equal(checkDue(null,1000,31000),true);
-  assert.equal(checkDue({nextCheckAt:DAY},1000,DAY-1),false);assert.equal(checkDue({nextCheckAt:DAY},1000,DAY),true);
+test('a cleanup failure preserves its transaction and can be retried',async t=>{
+  const config=setup(t),journal=path.join(config.updateAgent,'update-transaction.json');
+  fs.mkdirSync(config.updateAgent);
+  const record=JSON.stringify({phase:'committed',cleanupPending:true});
+  fs.writeFileSync(journal,record);
+  await runUpdate(config,{mode:'cleanup',cleanup:async()=>{throw new Error('Backup is occupied');}});
+  const status=path.join(config.dataDir,'update-status.json');
+  assert.equal(fs.readFileSync(journal,'utf8'),record);
+  assert.equal(JSON.parse(fs.readFileSync(status)).phase,'cleanup-failed');
+  await runUpdate(config,{mode:'cleanup',cleanup:async()=>{fs.writeFileSync(journal,JSON.stringify({phase:'committed'}));}});
+  assert.equal(JSON.parse(fs.readFileSync(status)).phase,'manual-only');
 });
-test('manual update bypasses schedule and repeated requests reuse one download/install',async t=>{
-  const {config,options}=setup(t);fs.writeFileSync(path.join(config.dataDir,'update-status.json'),JSON.stringify({nextCheckAt:Date.now()+DAY}));
-  let reads=0;const fetch=options.fetchBytes;options.fetchBytes=async(...args)=>{reads++;await new Promise(resolve=>setTimeout(resolve,5));return fetch(...args);};
-  const first=runUpdate(config,options),second=runUpdate(config,options);assert.equal(first,second);await first;
-  assert.equal(reads,3);assert.equal(options.installs,1);
-});
-test('automatic disabled makes no request; enabling checks immediately; source checkout is protected',async t=>{
-  const {config,options}=setup(t);let requests=0;options.fetchBytes=async()=>{requests++;return Buffer.from(JSON.stringify(release(Buffer.alloc(0),'1.3.2')));};
-  fs.writeFileSync(path.join(config.dataDir,'update-preferences.json'),'{"automatic":false}');await runUpdate(config,{...options,mode:'automatic'});assert.equal(requests,0);
-  fs.writeFileSync(path.join(config.dataDir,'update-preferences.json'),'{"automatic":true}');fs.writeFileSync(path.join(config.dataDir,'update-status.json'),JSON.stringify({nextCheckAt:Date.now()+DAY}));
-  await runUpdate(config,{...options,mode:'automatic-enabled'});assert.equal(requests,1);
-  fs.mkdirSync(path.join(path.dirname(config.appDir),'.git'));await runUpdate(config,options);assert.equal(requests,1);
-});
-test('a disabled toggle before installation cancels automatic work',async t=>{
-  const {config,options}=setup(t);options.waitIdle=async()=>{fs.writeFileSync(path.join(config.dataDir,'update-preferences.json'),'{"automatic":false}');return true;};
-  await runUpdate(config,{...options,mode:'automatic'});assert.equal(options.installs,0);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir,'update-status.json'))).cleanupError,undefined);
-  assert.deepEqual(fs.readdirSync(path.join(config.dataDir,'updates')),[]);
-});
-test('cancelled idle wait removes its download without touching user preferences',async t=>{
-  const {config,options}=setup(t);options.waitIdle=async()=>false;
-  const preferences=path.join(config.dataDir,'settings.json');fs.writeFileSync(preferences,'{"scale":1.4}');
-  await runUpdate(config,{...options,mode:'automatic'});
-  assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir,'update-status.json'))).cleanupError,undefined);
-  assert.equal(options.installs,0);assert.deepEqual(fs.readdirSync(path.join(config.dataDir,'updates')),[]);
-  assert.equal(fs.readFileSync(preferences,'utf8'),'{"scale":1.4}');
-});
-test('pending cleanup failure blocks a new download and preserves its transaction',async t=>{
-  const {config,options}=setup(t);fs.mkdirSync(options.agentDir,{recursive:true});
-  const journal=path.join(options.agentDir,'update-transaction.json'),record=JSON.stringify({phase:'committed',cleanupPending:true,token:'old'});
-  fs.writeFileSync(journal,record);let attempts=0;
-  options.cleanup=async()=>{attempts++;throw new Error('Backup is occupied');};
-  options.fetchBytes=async()=>assert.fail('Do not accumulate another version before cleanup');
-  await runUpdate(config,options);
-  assert.equal(attempts,1);assert.equal(fs.readFileSync(journal,'utf8'),record);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir,'update-status.json'))).phase,'failed');
-});
-test('real cleanup helper reclaims an interrupted cache and releases its claim before installation',{skip:process.platform!=='win32'},async t=>{
-  const {config,options}=setup(t),token=randomUUID(),job=path.join(config.dataDir,'updates',token);
-  fs.mkdirSync(job,{recursive:true});fs.mkdirSync(options.agentDir,{recursive:true});
+test('real cleanup helper reclaims an interrupted cache and releases its lock',{skip:process.platform!=='win32'},async t=>{
+  const config=setup(t),token=randomUUID(),job=path.join(config.dataDir,'updates',token);
+  fs.mkdirSync(job,{recursive:true});fs.mkdirSync(config.updateAgent,{recursive:true});
   fs.writeFileSync(path.join(job,'update-job.json'),JSON.stringify({schema:1,token,appDir:config.appDir,dataDir:config.dataDir}));
   fs.writeFileSync(path.join(job,'release.zip'),'interrupted');
   for(const name of ['update-helper.ps1','update-common.ps1','supervisor-task.ps1','install-preflight.ps1']){
-    fs.copyFileSync(new URL('../runtime/'+name,import.meta.url),path.join(options.agentDir,name));
+    fs.copyFileSync(new URL('../runtime/'+name,import.meta.url),path.join(config.updateAgent,name));
   }
   const executable=path.join(process.env.WINDIR,'System32','WindowsPowerShell','v1.0','powershell.exe');
   const identity=spawnSync(executable,['-NoProfile','-Command','[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],{windowsHide:true,encoding:'utf8',timeout:15000});
   assert.equal(identity.status,0,identity.stderr);
-  fs.writeFileSync(path.join(options.agentDir,'binding.json'),JSON.stringify({sid:identity.stdout.trim(),appDir:config.appDir,dataDir:config.dataDir}));
-  options.launch=async()=>{
-    assert.equal(fs.existsSync(job),false);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(options.agentDir,'update.lock','owner.json'))).helperPid,undefined);
-    options.installs++;
-  };
-  await runUpdate(config,options);assert.equal(options.installs,1);
-});
-test('idle installation rejects drag, menus, editors, busy workers and expired signals',t=>{
-  const {config}=setup(t),now=Date.now(),file=path.join(config.dataDir,'update-idle.json');
-  for(const value of [{drag:true},{menu:true},{editor:true},{at:now-5001}]){fs.writeFileSync(file,JSON.stringify({at:now,pid:process.pid,...value}));assert.equal(installIdle(config,'automatic',now),false);}
-  fs.writeFileSync(file,JSON.stringify({at:now,pid:process.pid}));assert.equal(installIdle(config,'automatic',now),true);
-  fs.writeFileSync(path.join(config.dataDir,'worker-status.json'),'{"busy":true}');assert.equal(installIdle(config,'automatic',now),false);
-});
-test('invalid hash, malicious ZIP, wrong version, missing files and interrupted downloads never launch installation',async t=>{
-  for(const kind of ['hash','zip','version','missing','interrupt','rate-limit']) {
-    const files=packageFiles(kind==='version'?'9.0.0':'1.3.3');if(kind==='missing')delete files['GPT娘额度挂件/gpt-niang-usage/widget.xaml'];
-    const bytes=zipFixture(kind==='zip'?{'root/../evil':'evil'}:files),{config,options,sums}=setup(t,bytes),fetch=options.fetchBytes;
-    options.fetchBytes=async (url,args)=>{
-      if(kind==='interrupt')throw new Error('Download interrupted');
-      if(kind==='rate-limit')throw Object.assign(new Error('Rate limited'),{retryAfterMs:DAY*2});
-      if(kind==='hash' && url.endsWith('SHA256SUMS.txt'))return Buffer.from(sums.toString().replace(/^[a-f\d]/,'X'));
-      return fetch(url,args);
-    };
-    await runUpdate(config,options);assert.equal(options.installs,0,kind);
-    const state=JSON.parse(fs.readFileSync(path.join(config.dataDir,'update-status.json')));assert.equal(state.phase,'failed',kind);
-    if(kind==='rate-limit')assert.ok(state.nextCheckAt>=Date.now()+DAY*2-1000);
-  }
+  fs.writeFileSync(path.join(config.updateAgent,'binding.json'),JSON.stringify({sid:identity.stdout.trim(),appDir:config.appDir,dataDir:config.dataDir}));
+  await runUpdate(config,{mode:'cleanup'});
+  assert.equal(fs.existsSync(job),false);
+  assert.equal(fs.existsSync(path.join(config.updateAgent,'update.lock')),false);
 });
 test('cross-process lock is exclusive and a foreign token cannot release it',t=>{
   const dir=temporary(t),lock=acquireUpdateLock(dir);assert.equal(acquireUpdateLock(dir),null);
   const ownerFile=path.join(dir,'update.lock','owner.json');fs.writeFileSync(ownerFile,JSON.stringify({pid:process.pid,token:'foreign'}));lock.release();assert.ok(fs.existsSync(ownerFile));
 });
-test('a damaged transaction is retained and cannot be replaced by another update',async t=>{
-  const {config,options}=setup(t);fs.mkdirSync(options.agentDir,{recursive:true});
-  const file=path.join(options.agentDir,'update-transaction.json');fs.writeFileSync(file,'{broken');
-  options.fetchBytes=async()=>assert.fail('Damaged transaction must block release requests');
-  await runUpdate(config,options);assert.equal(fs.readFileSync(file,'utf8'),'{broken');assert.equal(options.installs,0);
+test('cleanup leaves damaged and unfinished transactions for recovery',async t=>{
+  const config=setup(t),file=path.join(config.updateAgent,'update-transaction.json');
+  fs.mkdirSync(config.updateAgent);
+  for(const contents of ['{broken','{"phase":"prepared"}']){
+    fs.writeFileSync(file,contents);
+    let called=false;
+    await runUpdate(config,{mode:'cleanup',cleanup:async()=>{called=true;}});
+    assert.equal(called,false);
+    assert.equal(fs.readFileSync(file,'utf8'),contents);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(config.dataDir,'update-status.json'))).phase,'cleanup-failed');
+  }
 });
 test('concurrent stale Windows lock recovery grants ownership to one live process',{skip:process.platform!=='win32'},async t=>{
   const dir=temporary(t),lockDir=path.join(dir,'update.lock');fs.mkdirSync(lockDir);fs.writeFileSync(path.join(lockDir,'owner.json'),'{"pid":0,"token":"stale"}');
@@ -206,23 +165,7 @@ test('concurrent stale Windows lock recovery grants ownership to one live proces
   assert.equal(owners.filter(owner=>owner.token).length,1);
   await Promise.all(children.map(child=>new Promise(resolve=>{child.once('exit',resolve);child.stdin.end('release\n');})));
 });
-function fakeRequest(status,headers={},chunks=['payload']) {
-  return (url,options,callback)=>{
-    assert.equal(options.headers.Authorization,undefined);assert.equal(options.headers.Cookie,undefined);
-    const request=new EventEmitter();request.setTimeout=()=>request;request.destroy=error=>request.emit('error',error);
-    queueMicrotask(()=>{const response=Readable.from(chunks.map(value=>Buffer.from(value)));response.statusCode=status;response.headers=headers;callback(response);});return request;
-  };
-}
-test('HTTP limits, rate limits and unsafe redirects are enforced without credentials',async()=>{
-  const url='https://github.com/T7moris/GPT-Niang/releases/download/v1.3.3/file.zip';
-  await assert.rejects(download(url,{request:fakeRequest(429,{'retry-after':'172800'})}),error=>error.retryAfterMs>=DAY*2);
-  await assert.rejects(download(url,{request:fakeRequest(429,{'retry-after':'60'})}),error=>error.retryAfterMs===60000);
-  await assert.rejects(download(url,{limit:3,request:fakeRequest(200,{},['too big'])}));
-  await assert.rejects(download(url,{request:fakeRequest(302,{location:'https://evil.example/a'})}));
-  await assert.rejects(download(url,{request:fakeRequest(302,{location:'http://['})}));
-  assert.equal((await download(url,{request:fakeRequest(200)})).toString(),'payload');
-});
 test('quota requests return retryable UPDATING without starting a worker',async t=>{
-  const {config}=setup(t);fs.writeFileSync(path.join(config.dataDir,'update-installing.json'),JSON.stringify({pid:process.pid}));
+  const config=setup(t);fs.writeFileSync(path.join(config.dataDir,'update-installing.json'),JSON.stringify({pid:process.pid}));
   const snapshot=await requestRefresh(config,'unused',{startWorker:()=>assert.fail('Worker must not start')});assert.equal(snapshot.retryable,true);assert.equal(snapshot.errorCode,'UPDATING');
 });

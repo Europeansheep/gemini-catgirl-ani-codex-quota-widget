@@ -224,8 +224,7 @@ function Initialize-WidgetSettingsMenu {
   } -ReturnItem
   $script:settingsMenuUi.Updates=Add-SettingsSubmenu '更新' {
     $script:settingsMenuUi.UpdateVersion=Add-SettingsAction '當前版本' {} -ReturnItem;$script:settingsMenuUi.UpdateVersion.IsEnabled=$false
-    Add-SettingsAction '檢查並更新' {Start-WidgetUpdate 'manual'}
-    $script:settingsMenuUi.AutoUpdate=Add-SettingsAction '自動更新' {param($sender,$event)Set-WidgetAutomaticUpdate ([bool]$sender.IsChecked)} -Checkable -ReturnItem
+    Add-SettingsAction '開啟 GitHub Releases' {Open-WidgetReleasePage}
     $status=New-SettingsText '' 12 '#927AAB';$status.TextWrapping=[Windows.TextWrapping]::Wrap
     $script:settingsMenuUi.UpdateStatus=Add-SettingsPanel $status -Passive -ReturnItem
   } -ReturnItem
