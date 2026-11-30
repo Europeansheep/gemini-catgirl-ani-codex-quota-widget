@@ -1091,7 +1091,8 @@ function Ensure-QuotaWorker([long]$now){
         try{$healthReader=[IO.StreamReader]::new($healthStream,[Text.Encoding]::UTF8);try{$health=$healthReader.ReadToEnd()|ConvertFrom-Json}finally{$healthReader.Dispose()}}finally{$healthStream.Dispose()}
         $ownerStream=[IO.FileStream]::new($ownerPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
         try{$ownerReader=[IO.StreamReader]::new($ownerStream,[Text.Encoding]::UTF8);try{$owner=$ownerReader.ReadToEnd()|ConvertFrom-Json}finally{$ownerReader.Dispose()}}finally{$ownerStream.Dispose()}
-        if($health.token -and $health.token-eq $owner.token -and $health.pid-eq $owner.pid -and $now-[long]$health.at-ge 0 -and $now-[long]$health.at-lt 5000){
+        $probeNow=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        if($health.token -and $health.token-eq $owner.token -and $health.pid-eq $owner.pid -and $probeNow-[long]$health.at-ge -1000 -and $probeNow-[long]$health.at-lt 5000){
           $workerProcess=Get-Process -Id ([int]$health.pid) -ErrorAction Stop
           try{$healthy=$workerProcess.Path-eq $script:config.nodePath -and $workerProcess.StartTime.ToUniversalTime()-le [DateTimeOffset]::FromUnixTimeMilliseconds([long]$health.startedAt).UtcDateTime}
           finally{$workerProcess.Dispose()}
