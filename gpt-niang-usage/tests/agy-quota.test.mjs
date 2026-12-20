@@ -47,7 +47,11 @@ test('CLI success invokes /quota directly and skips RPC discovery', async () => 
     execFile(file, args, options, done) {
       assert.equal(file, 'test path/agy.exe');
       assert.deepEqual(args, ['-p', '/quota', '--output-format', 'json']);
-      assert.deepEqual(options, { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
+      const { env, ...execOptions } = options;
+      assert.deepEqual(execOptions, { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 });
+      assert.ok(env?.AGY_CLI_DISABLE_AUTO_UPDATE === 'true', 'The quota CLI must disable auto-update');
+      const { AGY_CLI_DISABLE_AUTO_UPDATE: ignored, ...inheritedEnv } = process.env;
+      assert.ok(Object.entries(inheritedEnv).every(([key, value]) => env[key] === value), 'The quota CLI must inherit other environment variables');
       done(null, JSON.stringify({ command: { data: { groups: [cliGroup] } } }));
     },
     discoverWindowsServers() { assert.fail('unexpected RPC discovery'); }

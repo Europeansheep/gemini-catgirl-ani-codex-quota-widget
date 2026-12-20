@@ -214,7 +214,7 @@ export async function fetchQuotaViaCli(options = {}) {
   const run = options.execFile ?? execFile;
   const stdout = await new Promise((resolve, reject) => {
     run(resolveAgyCliPath(options), ['-p', '/quota', '--output-format', 'json'],
-      { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024 },
+      { timeout: 8000, windowsHide: true, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } },
       (err, output) => err ? reject(err) : resolve(output));
   });
   return normalizeQuotaResponse(JSON.parse(stdout.trim()));

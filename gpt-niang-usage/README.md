@@ -1,6 +1,6 @@
 # Gemini 貓娘額度桌寵｜Antigravity & Codex 雙生版
 
-> **社群衍生版 v1.1.0（Windows）**：本專案為基於 [`T7moris/GPT-Niang`](https://github.com/T7moris/GPT-Niang)（已整合上游 `v1.3.6` 穩定性修補）的**非官方 Windows 社群衍生版**，聚焦 Windows 雙宿主（Antigravity ⇄ Codex）擴充與可攜免安裝啟動。本衍生版的 CI 與發行包以 Windows 為範圍，儲存庫保留上游 macOS 原始碼供參考。
+> **社群衍生版 v1.1.1（Windows）**：本專案為基於 [`T7moris/GPT-Niang`](https://github.com/T7moris/GPT-Niang)（已整合上游 `v1.3.6` 穩定性修補）的**非官方 Windows 社群衍生版**，聚焦 Windows 雙宿主（Antigravity ⇄ Codex）擴充與可攜免安裝啟動。本衍生版的 CI 與發行包以 Windows 為範圍，儲存庫保留上游 macOS 原始碼供參考。
 
 讓藍紫髮異色瞳的 Gemini 貓娘與白髮龍娘，一起在桌面陪你看 Antigravity 與 Codex 的剩餘額度。
 

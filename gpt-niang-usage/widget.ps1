@@ -204,7 +204,16 @@ Initialize-CompletionNotificationState $settings
 if (Get-Command Initialize-AniBridgeState -ErrorAction SilentlyContinue) { Initialize-AniBridgeState $settings }
 function Write-WidgetJson($file,$value){
   $temp=$file+'.tmp';[IO.File]::WriteAllText($temp,($value|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
-  if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,($file+'.bak'),$true)}else{[IO.File]::Move($temp,$file)}
+  if([IO.File]::Exists($file)){
+    for($attempt=0;;$attempt++){
+      try{[IO.File]::Replace($temp,$file,($file+'.bak'),$true);break}
+      catch{
+        $replaceError=$_.Exception.InnerException
+        if($attempt -ge 2 -or $replaceError.HResult -notin (-2147024864,-2147024863)){throw}
+        Start-Sleep -Milliseconds (15*($attempt+1))
+      }
+    }
+  }else{[IO.File]::Move($temp,$file)}
 }
 function Save-Settings {Write-WidgetJson $settingsFile @{layoutVersion=2;right=$script:offsetRight;left=$script:offsetLeft;bottom=$script:offsetBottom;anchor=$script:anchor;side=$script:side;scale=$script:scale;bubbleScale=$script:bubbleScale;collapsed=$script:collapsed;soundOn=$script:soundOn;soundVolume=$script:soundVolume;bubbleTapAdvance=$script:bubbleTapAdvance;hideMenu=$script:hideMenu;colorMode=$script:colorMode;colorChance=$script:colorChance;colorTextChance=$script:colorTextChance;colorPaused=$script:colorPaused;followHost=$script:followHost;desktopTopmost=$script:desktopTopmost;desktopLeft=$script:desktopLeft;desktopTop=$script:desktopTop;characterId=$script:characterId;autoQuoteEnabled=$script:autoQuoteEnabled;autoQuoteIntervalSeconds=$script:autoQuoteIntervalSeconds;taskCompletionBubble=$script:completionNotificationsEnabled;autoSwitchByHost=$script:autoSwitchByHost;alertPinEnabled=$script:alertPinEnabled;alertLeft=$script:alertLeft;alertTop=$script:alertTop}}
 function Set-WidgetCharacter([string]$Id,[switch]$NoSave) {
